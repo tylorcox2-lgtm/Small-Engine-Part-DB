@@ -39,4 +39,11 @@ export const api = {
   agentSettings: (payload) => client.post("/agent/settings", payload).then((r) => r.data),
   agentRunOnce: () => client.post("/agent/run_once").then((r) => r.data),
   agentRuns: (limit = 20) => client.get("/agent/runs", { params: { limit } }).then((r) => r.data),
+  agentResearchRow: (payload) => client.post("/agent/research_row", payload).then((r) => r.data),
+
+  listSources: () => client.get("/sources").then((r) => r.data),
+  addSource: (payload) => client.post("/sources", payload).then((r) => r.data),
+  updateSource: (id, payload) => client.patch(`/sources/${id}`, payload).then((r) => r.data),
+  deleteSource: (id) => client.delete(`/sources/${id}`).then((r) => r.data),
+  seedDefaultSources: () => client.post("/sources/seed_defaults").then((r) => r.data),
 };

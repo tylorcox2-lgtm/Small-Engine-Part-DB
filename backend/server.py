@@ -326,7 +326,7 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             await asyncio.to_thread(flow.fetch_token, code=code)
-    except Exception as e:
+    except Exception:
         logger.exception("OAuth fetch_token failed")
         return RedirectResponse(f"{FRONTEND_URL}/?error=token_exchange_failed")
     creds = flow.credentials
@@ -839,14 +839,22 @@ async def ai_build(payload: BuildSpec, user: dict = Depends(current_user)):
 
 
 # ---- Research (web + LLM synthesis) ----
-async def _ddg_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
+async def _ddg_search(
+    query: str, max_results: int = 5, site_filters: Optional[list[str]] = None
+) -> list[dict[str, str]]:
+    """Search DDG. If site_filters is provided, restrict to those domains via `site:` operator."""
+    final_q = query
+    if site_filters:
+        # DDG supports multiple `site:` joined with OR
+        sites_expr = " OR ".join(f"site:{s}" for s in site_filters[:8])
+        final_q = f"{query} ({sites_expr})"
     url = "https://duckduckgo.com/html/"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
     }
     async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
         try:
-            resp = await http.post(url, data={"q": query}, headers=headers)
+            resp = await http.post(url, data={"q": final_q}, headers=headers)
             html = resp.text
         except Exception as e:
             logger.warning("DDG search failed: %s", e)
@@ -863,8 +871,80 @@ async def _ddg_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
             if snip:
                 snippet = snip.get_text(strip=True)
         if href:
+            # Clean DDG redirect wrapper if present
+            if "duckduckgo.com/l/?uddg=" in href:
+                from urllib.parse import unquote, parse_qs, urlparse
+                try:
+                    parsed = urlparse(href)
+                    qs = parse_qs(parsed.query)
+                    if "uddg" in qs:
+                        href = unquote(qs["uddg"][0])
+                except Exception:
+                    pass
             results.append({"title": title, "url": href, "snippet": snippet})
     return results
+
+
+def _domain_of(url: str) -> str:
+    try:
+        from urllib.parse import urlparse
+        host = urlparse(url).netloc.lower()
+        if host.startswith("www."):
+            host = host[4:]
+        return host
+    except Exception:
+        return ""
+
+
+async def _trusted_search(
+    user_id: str, query: str, max_per_tier: int = 3
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """Search restricted to user's trusted sources, returning results + a domain→tier map.
+    Falls back to unrestricted search if no trusted sources or no hits."""
+    sources = await db.trusted_sources.find(
+        {"user_id": user_id, "enabled": True}, {"_id": 0}
+    ).to_list(100)
+    tier_order = ["oem", "manufacturer", "vendor", "community"]
+    tier_map: dict[str, str] = {}
+    for s in sources:
+        d = (s.get("domain") or "").lower()
+        if d.startswith("www."):
+            d = d[4:]
+        tier_map[d] = s.get("tier", "vendor")
+
+    all_results: list[dict[str, str]] = []
+    if sources:
+        # Group domains by tier, query highest tiers first
+        by_tier: dict[str, list[str]] = {t: [] for t in tier_order}
+        for s in sources:
+            t = s.get("tier", "vendor")
+            d = (s.get("domain") or "").lower().replace("www.", "")
+            if t in by_tier and d:
+                by_tier[t].append(d)
+        for tier in tier_order:
+            if not by_tier[tier]:
+                continue
+            hits = await _ddg_search(query, max_results=max_per_tier, site_filters=by_tier[tier])
+            for h in hits:
+                h["tier"] = tier
+                all_results.append(h)
+
+    if not all_results:
+        # Fallback: unrestricted, mark as community
+        hits = await _ddg_search(query, max_results=5)
+        for h in hits:
+            d = _domain_of(h["url"])
+            h["tier"] = tier_map.get(d, "community")
+            all_results.append(h)
+    return all_results, tier_map
+
+
+TIER_TO_CONFIDENCE = {
+    "oem": "OEM Verified",
+    "manufacturer": "Manufacturer Verified",
+    "vendor": "Manufacturer Verified",
+    "community": "Community Verified",
+}
 
 
 async def _fetch_url(url: str, max_chars: int = 6000) -> str:
@@ -1283,22 +1363,44 @@ async def _curator_run_once(user_id: str) -> dict:
                     proposed = pick.get("proposed_value", "")
                     research_findings = []
                     research_sources: list[dict[str, str]] = []
+                    matched_tier: Optional[str] = None
                     if settings.do_research and pick.get("research_query"):
                         try:
-                            sources = await _ddg_search(pick["research_query"], max_results=4)
-                            for s in sources[:2]:
+                            sources, tier_map = await _trusted_search(
+                                user_id, pick["research_query"], max_per_tier=3
+                            )
+                            for s in sources[:3]:
                                 body = await _fetch_url(s["url"])
-                                research_findings.append({"url": s["url"], "title": s.get("title", ""), "excerpt": body[:1500]})
-                            research_sources = [{"title": s["title"], "url": s["url"]} for s in sources]
+                                research_findings.append(
+                                    {
+                                        "url": s["url"],
+                                        "title": s.get("title", ""),
+                                        "excerpt": body[:1500],
+                                        "tier": s.get("tier", "community"),
+                                    }
+                                )
+                            research_sources = [
+                                {"title": s["title"], "url": s["url"], "tier": s.get("tier", "community")}
+                                for s in sources
+                            ]
+                            if research_sources:
+                                # Highest tier among returned hits wins for confidence stamp
+                                tiers_priority = ["oem", "manufacturer", "vendor", "community"]
+                                for t in tiers_priority:
+                                    if any(rs.get("tier") == t for rs in research_sources):
+                                        matched_tier = t
+                                        break
 
                             # Synthesize: ask Claude to confirm/refine proposed value using web evidence
                             if research_findings:
                                 synth_prompt = (
-                                    f"Validate this proposed correction against the web evidence.\n\n"
+                                    f"Validate this proposed correction against the web evidence from "
+                                    f"the user's trusted sources.\n\n"
                                     f"Tab: {tab_name}\nColumn: {col}\nCurrent value: {pick.get('current_value')}\n"
-                                    f"Proposed: {proposed}\n\nEvidence:\n"
+                                    f"Proposed: {proposed}\n\nEvidence (tier in brackets):\n"
                                     + "\n\n".join(
-                                        f"[{r['title']}] {r['url']}\n{r['excerpt']}" for r in research_findings
+                                        f"[{r['tier'].upper()}] {r['title']} ({r['url']})\n{r['excerpt']}"
+                                        for r in research_findings
                                     )
                                     + "\n\nReturn STRICT JSON only: "
                                     '{ "final_value": "<value>", "confidence": "...", '
@@ -1311,7 +1413,10 @@ async def _curator_run_once(user_id: str) -> dict:
                                     refined = json.loads(_strip_json(raw2t))
                                     if refined.get("final_value"):
                                         proposed = refined["final_value"]
-                                    pick["confidence"] = refined.get("confidence", pick.get("confidence", "Estimated"))
+                                    pick["confidence"] = refined.get(
+                                        "confidence",
+                                        TIER_TO_CONFIDENCE.get(matched_tier or "", pick.get("confidence", "Estimated")),
+                                    )
                                     pick["rationale"] = (
                                         (pick.get("rationale", "") + " · " + refined.get("rationale", ""))
                                         .strip(" ·")
@@ -1319,9 +1424,10 @@ async def _curator_run_once(user_id: str) -> dict:
                                     if refined.get("supported_by"):
                                         pick["source"] = refined["supported_by"]
                                 except Exception:
-                                    pass
-                        except Exception as e:
-                            logger.warning("Research step failed: %s", e)
+                                    if matched_tier:
+                                        pick["confidence"] = TIER_TO_CONFIDENCE[matched_tier]
+                        except Exception as exc:
+                            logger.warning("Research step failed: %s", exc)
 
                     # Skip if proposed equals current (no-op)
                     row_idx = int(pick["row_index"])
@@ -1477,6 +1583,269 @@ async def agent_runs(user: dict = Depends(current_user), limit: int = 20):
         .to_list(limit)
     )
     return {"items": runs}
+
+
+# ---- Trusted Sources ----
+class TrustedSourceIn(BaseModel):
+    domain: str  # e.g. "arcracing.com"
+    name: Optional[str] = None
+    tier: str = "vendor"  # oem | manufacturer | vendor | community
+    scope_tags: list[str] = []  # e.g. ["rods","cams"]
+    notes: Optional[str] = None
+    enabled: bool = True
+
+
+class TrustedSourceOut(TrustedSourceIn):
+    id: str
+    created_at: str
+
+
+DEFAULT_TRUSTED_SOURCES: list[dict[str, Any]] = [
+    # OEM
+    {"domain": "engines.honda.com", "name": "Honda Engines (OEM)", "tier": "oem", "scope_tags": ["block", "crank", "head", "carb"]},
+    {"domain": "honda.com", "name": "Honda", "tier": "oem", "scope_tags": ["block"]},
+    {"domain": "harborfreight.com", "name": "Harbor Freight Predator (OEM clone)", "tier": "oem", "scope_tags": ["block"]},
+    # Manufacturer / Builder
+    {"domain": "arcracing.com", "name": "ARC Racing & Motorsports", "tier": "manufacturer", "scope_tags": ["rods", "flywheels", "cams", "valves"]},
+    {"domain": "wiseco.com", "name": "Wiseco Pistons", "tier": "manufacturer", "scope_tags": ["pistons"]},
+    {"domain": "ngk.com", "name": "NGK Spark Plugs", "tier": "manufacturer", "scope_tags": ["ignition"]},
+    {"domain": "mikuni.com", "name": "Mikuni Carburetors", "tier": "manufacturer", "scope_tags": ["carb"]},
+    {"domain": "tillotson.ie", "name": "Tillotson", "tier": "manufacturer", "scope_tags": ["carb", "block"]},
+    {"domain": "walbro.com", "name": "Walbro", "tier": "manufacturer", "scope_tags": ["carb"]},
+    {"domain": "compcams.com", "name": "Comp Cams", "tier": "manufacturer", "scope_tags": ["cams"]},
+    # Vendor / Specialist
+    {"domain": "affordablegokarts.com", "name": "Affordable Go Karts", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "gopowersports.com", "name": "GoPowerSports", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "bmiracing.com", "name": "BMI Karts", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "nrracing.com", "name": "NR Racing", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "powersportsplus.com", "name": "PowerSportsPlus", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "ggptllc.com", "name": "GoPowerSports parts", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "bsppower.com", "name": "BSP Performance", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "mod2fast.com", "name": "Mod2Fast", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "pricelessracing.com", "name": "Priceless Racing", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "yellowcrankshaft.com", "name": "Yellow Crankshaft", "tier": "vendor", "scope_tags": ["crank"]},
+    {"domain": "djsmallengines.com", "name": "DJ Small Engines", "tier": "vendor", "scope_tags": ["all"]},
+    {"domain": "oldminibikes.com", "name": "OldMiniBikes", "tier": "vendor", "scope_tags": ["all"]},
+    # Community / Forum
+    {"domain": "4cycle.com", "name": "4Cycle.com community", "tier": "community", "scope_tags": ["all"]},
+    {"domain": "diygokarts.com", "name": "DIY Go Karts", "tier": "community", "scope_tags": ["all"]},
+]
+
+
+@app.get("/api/sources")
+async def list_sources(user: dict = Depends(current_user)):
+    docs = (
+        await db.trusted_sources.find({"user_id": user["user_id"]}, {"_id": 0, "user_id": 0})
+        .sort([("tier", 1), ("domain", 1)])
+        .to_list(500)
+    )
+    return {"items": docs}
+
+
+@app.post("/api/sources", response_model=TrustedSourceOut)
+async def add_source(payload: TrustedSourceIn, user: dict = Depends(current_user)):
+    domain = (payload.domain or "").strip().lower().replace("https://", "").replace("http://", "").strip("/")
+    if not domain:
+        raise HTTPException(status_code=400, detail="Domain required")
+    if payload.tier not in ("oem", "manufacturer", "vendor", "community"):
+        raise HTTPException(status_code=400, detail="Invalid tier")
+    existing = await db.trusted_sources.find_one({"user_id": user["user_id"], "domain": domain})
+    if existing:
+        raise HTTPException(status_code=400, detail=f"Domain {domain} already exists")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "domain": domain,
+        "name": payload.name or domain,
+        "tier": payload.tier,
+        "scope_tags": payload.scope_tags,
+        "notes": payload.notes,
+        "enabled": payload.enabled,
+        "created_at": iso(now_utc()),
+    }
+    await db.trusted_sources.insert_one(doc)
+    return TrustedSourceOut(**{k: v for k, v in doc.items() if k != "user_id"})
+
+
+class TrustedSourceUpdate(BaseModel):
+    name: Optional[str] = None
+    tier: Optional[str] = None
+    scope_tags: Optional[list[str]] = None
+    notes: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+@app.patch("/api/sources/{source_id}")
+async def update_source(source_id: str, payload: TrustedSourceUpdate, user: dict = Depends(current_user)):
+    update = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
+    if "tier" in update and update["tier"] not in ("oem", "manufacturer", "vendor", "community"):
+        raise HTTPException(status_code=400, detail="Invalid tier")
+    if not update:
+        return {"ok": True}
+    res = await db.trusted_sources.update_one(
+        {"id": source_id, "user_id": user["user_id"]},
+        {"$set": update},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Source not found")
+    return {"ok": True}
+
+
+@app.delete("/api/sources/{source_id}")
+async def delete_source(source_id: str, user: dict = Depends(current_user)):
+    res = await db.trusted_sources.delete_one({"id": source_id, "user_id": user["user_id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Source not found")
+    return {"ok": True}
+
+
+@app.post("/api/sources/seed_defaults")
+async def seed_default_sources(user: dict = Depends(current_user)):
+    """Insert any built-in trusted sources the user doesn't already have."""
+    inserted = 0
+    for s in DEFAULT_TRUSTED_SOURCES:
+        domain = s["domain"].lower()
+        existing = await db.trusted_sources.find_one(
+            {"user_id": user["user_id"], "domain": domain}
+        )
+        if existing:
+            continue
+        doc = {
+            "id": str(uuid.uuid4()),
+            "user_id": user["user_id"],
+            "domain": domain,
+            "name": s.get("name", domain),
+            "tier": s.get("tier", "vendor"),
+            "scope_tags": s.get("scope_tags", []),
+            "notes": s.get("notes"),
+            "enabled": True,
+            "created_at": iso(now_utc()),
+        }
+        await db.trusted_sources.insert_one(doc)
+        inserted += 1
+    return {"inserted": inserted}
+
+
+class ResearchPartRequest(BaseModel):
+    tab_name: str
+    row_index: int  # 1-based
+    extra_query: Optional[str] = None
+    specific_urls: list[str] = []  # user-provided URLs to scrape directly
+
+
+@app.post("/api/agent/research_row")
+async def research_specific_row(payload: ResearchPartRequest, user: dict = Depends(current_user)):
+    """Deep-research a specific row using trusted sources and any user-supplied URLs.
+    Stages 0-N approvals based on findings."""
+    user_id = user["user_id"]
+    cache = await db.sheet_cache.find_one({"user_id": user_id, "tab": payload.tab_name}, {"_id": 0})
+    if not cache:
+        raise HTTPException(status_code=400, detail="Load the tab first via /api/sheets/data")
+    headers = cache["headers"]
+    rows = cache["rows"]
+    if not (1 <= payload.row_index <= len(rows)):
+        raise HTTPException(status_code=400, detail="row_index out of range")
+    row = rows[payload.row_index - 1]
+    # Build natural-language part identity from row
+    pairs = []
+    for h, v in zip(headers, row):
+        if h and str(v).strip():
+            pairs.append(f"{h}: {v}")
+    part_identity = " · ".join(pairs[:8])
+    query = payload.extra_query or part_identity
+
+    # Gather research
+    findings: list[dict[str, Any]] = []
+    sources_used: list[dict[str, str]] = []
+    matched_tier: Optional[str] = None
+
+    # 1) User-supplied URLs first (highest priority)
+    for u in payload.specific_urls[:5]:
+        body = await _fetch_url(u, max_chars=8000)
+        findings.append({"url": u, "title": "(user-supplied)", "excerpt": body[:2000], "tier": "manufacturer"})
+        sources_used.append({"title": "(user-supplied)", "url": u, "tier": "manufacturer"})
+        if not matched_tier:
+            matched_tier = "manufacturer"
+
+    # 2) Trusted-domain DDG
+    trusted, _tier_map = await _trusted_search(user_id, query, max_per_tier=2)
+    for s in trusted[:4]:
+        body = await _fetch_url(s["url"], max_chars=4000)
+        findings.append({"url": s["url"], "title": s.get("title", ""), "excerpt": body[:1500], "tier": s.get("tier", "community")})
+        sources_used.append({"title": s.get("title", ""), "url": s["url"], "tier": s.get("tier", "community")})
+
+    if findings:
+        for t in ["oem", "manufacturer", "vendor", "community"]:
+            if any(f["tier"] == t for f in findings):
+                matched_tier = matched_tier or t
+                break
+
+    evidence_block = "\n\n".join(
+        f"[{f['tier'].upper()}] {f['title']} ({f['url']})\n{f['excerpt']}" for f in findings
+    ) or "(no evidence)"
+
+    prompt = (
+        f"You are validating and completing this single row of an engine parts database.\n\n"
+        f"Tab: {payload.tab_name}\nHeaders: {headers}\nCurrent row (1-based index {payload.row_index}):\n"
+        f"{dict(zip(headers, row))}\n\nResearch evidence:\n{evidence_block}\n\n"
+        "Identify EVERY field that should be added or corrected based on the evidence. Return STRICT JSON only:\n"
+        '{ "updates": [ { "column": "<header>", "new_value": "<value>", "rationale": "<why>", '
+        '"confidence": "OEM Verified|Manufacturer Verified|Dyno Verified|Community Verified|Estimated|Unverified", '
+        '"source_url": "<url>" } ] }\n'
+        "Only return updates that are supported by the evidence. Skip fields already correct."
+    )
+    chat = _make_chat(f"deep-research-{user_id}-{uuid.uuid4()}", SYSTEM_BASE)
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(status_code=402, detail="LLM budget exhausted. Top up Universal Key.")
+        raise HTTPException(status_code=502, detail=f"AI error: {msg[:300]}")
+    raw_text = raw if isinstance(raw, str) else str(raw)
+
+    try:
+        data = json.loads(_strip_json(raw_text))
+    except Exception:
+        data = {"updates": []}
+    staged = []
+    for upd in data.get("updates", []):
+        col = upd.get("column")
+        if col not in headers:
+            continue
+        new_val = str(upd.get("new_value", "")).strip()
+        if not new_val:
+            continue
+        try:
+            cur = row[headers.index(col)]
+        except Exception:
+            cur = ""
+        if (cur or "").strip() == new_val:
+            continue
+        aid = str(uuid.uuid4())
+        approval = {
+            "id": aid,
+            "user_id": user_id,
+            "status": "pending",
+            "created_at": iso(now_utc()),
+            "tab_name": payload.tab_name,
+            "row_index": payload.row_index,
+            "operation": "update",
+            "cell_updates": {col: new_val},
+            "new_row": None,
+            "rationale": upd.get("rationale", ""),
+            "source": upd.get("source_url") or (sources_used[0]["url"] if sources_used else "ai-deep-research"),
+            "confidence": upd.get("confidence")
+            or TIER_TO_CONFIDENCE.get(matched_tier or "community", "Estimated"),
+        }
+        await db.approvals.insert_one(approval)
+        staged.append({"approval_id": aid, "column": col, "old": cur, "new": new_val})
+
+    return {
+        "staged": staged,
+        "sources_used": sources_used,
+        "summary": f"Researched row {payload.row_index} of {payload.tab_name} — staged {len(staged)} update(s).",
+    }
 
 
 # ---- CORS ----

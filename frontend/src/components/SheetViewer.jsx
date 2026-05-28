@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus } from "@phosphor-icons/react";
+import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe } from "@phosphor-icons/react";
 
 export default function SheetViewer({ tabName, onCreateApproval }) {
   const [data, setData] = useState(null);
@@ -13,6 +13,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   const [stagingRow, setStagingRow] = useState(false);
   const [newRow, setNewRow] = useState([]);
   const [page, setPage] = useState(0);
+  const [researchRow, setResearchRow] = useState(null);
   const PAGE_SIZE = 50;
 
   const load = async () => {
@@ -177,6 +178,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                     {h || `col_${i + 1}`}
                   </th>
                 ))}
+                <th className="px-3 py-2.5 border-b border-zinc-800 w-10"></th>
               </tr>
             </thead>
             <tbody>
@@ -258,6 +260,16 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                         </td>
                       );
                     })}
+                    <td className="px-2 py-1 border-r border-zinc-900 align-top">
+                      <button
+                        onClick={() => setResearchRow({ row, i, headers: data.headers })}
+                        title="Deep research this row with the Curator"
+                        className="text-zinc-600 hover:text-emerald-400 transition-colors"
+                        data-testid={`research-row-${i}`}
+                      >
+                        <MagicWand size={14} weight="bold" />
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
@@ -295,6 +307,185 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
           </div>
         </div>
       )}
+
+      {researchRow && (
+        <ResearchRowModal
+          tabName={tabName}
+          rowInfo={researchRow}
+          onClose={() => setResearchRow(null)}
+          onStaged={() => {
+            onCreateApproval?.();
+            setResearchRow(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
+  const [extraQuery, setExtraQuery] = useState("");
+  const [urls, setUrls] = useState([""]);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const cleaned = urls.map((u) => u.trim()).filter(Boolean);
+      const r = await api.agentResearchRow({
+        tab_name: tabName,
+        row_index: rowInfo.i + 1,
+        extra_query: extraQuery.trim() || null,
+        specific_urls: cleaned,
+      });
+      setResult(r);
+    } catch (e) {
+      setError(e?.response?.data?.detail || "Research failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-6" onClick={onClose}>
+      <div className="bg-zinc-950 border border-zinc-700 rounded-sm max-w-2xl w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="border-b border-zinc-800 px-5 py-4 flex items-center gap-3 sticky top-0 bg-zinc-950">
+          <Globe size={18} className="text-emerald-400" weight="fill" />
+          <div className="flex-1 min-w-0">
+            <div className="data-label text-emerald-400">DEEP-RESEARCH ROW</div>
+            <div className="mono text-sm truncate">{tabName} · row {rowInfo.i + 1}</div>
+          </div>
+          <button onClick={onClose} className="text-zinc-500 hover:text-white" data-testid="research-modal-close-btn">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <div className="border border-zinc-800 bg-zinc-900/40 p-3 rounded-sm">
+            <div className="data-label text-zinc-500 mb-2">CURRENT ROW</div>
+            <div className="space-y-0.5 max-h-32 overflow-y-auto">
+              {rowInfo.headers.map((h, k) => (
+                rowInfo.row[k] ? (
+                  <div key={k} className="text-xs mono">
+                    <span className="text-zinc-500">{h}:</span>{" "}
+                    <span className="text-zinc-200">{rowInfo.row[k]}</span>
+                  </div>
+                ) : null
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="data-label text-zinc-500 block mb-1">EXTRA SEARCH QUERY (OPTIONAL)</label>
+            <input
+              value={extraQuery}
+              onChange={(e) => setExtraQuery(e.target.value)}
+              placeholder="e.g. ARC 8350 connecting rod specifications"
+              className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+              data-testid="research-extra-query-input"
+            />
+            <div className="text-[10px] text-zinc-600 mt-1">
+              Leave blank to use the row data as the query. Agent will search your Trusted Sources first.
+            </div>
+          </div>
+
+          <div>
+            <label className="data-label text-zinc-500 block mb-1">SPECIFIC PRODUCT URLS (OPTIONAL · UP TO 5)</label>
+            <div className="space-y-1.5">
+              {urls.map((u, i) => (
+                <div key={i} className="flex gap-1">
+                  <input
+                    value={u}
+                    onChange={(e) => {
+                      const next = [...urls];
+                      next[i] = e.target.value;
+                      setUrls(next);
+                    }}
+                    placeholder="https://arcracing.com/products/..."
+                    className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+                    data-testid={`research-url-input-${i}`}
+                  />
+                  {urls.length > 1 && (
+                    <button onClick={() => setUrls(urls.filter((_, j) => j !== i))} className="px-2 text-zinc-500 hover:text-red-400">
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {urls.length < 5 && (
+                <button
+                  onClick={() => setUrls([...urls, ""])}
+                  className="text-xs text-blue-400 hover:text-blue-300 mono"
+                  data-testid="research-add-url-btn"
+                >
+                  + add another url
+                </button>
+              )}
+            </div>
+            <div className="text-[10px] text-zinc-600 mt-1">
+              These get scraped first and treated as Manufacturer-Verified evidence.
+            </div>
+          </div>
+
+          {error && (
+            <div className="border border-red-900 bg-red-950/40 text-red-300 px-3 py-2 rounded-sm text-sm">{error}</div>
+          )}
+
+          {!result ? (
+            <button
+              onClick={submit}
+              disabled={busy}
+              className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white py-3 rounded-sm font-medium transition-colors inline-flex items-center justify-center gap-2"
+              data-testid="research-row-submit-btn"
+            >
+              {busy ? <span className="ticker mono">RESEARCHING…</span> : (<><MagicWand size={16} weight="bold" /> Research &amp; stage updates</>)}
+            </button>
+          ) : (
+            <div className="space-y-3">
+              <div className="border border-emerald-900/40 bg-emerald-950/20 p-3 rounded-sm">
+                <div className="data-label text-emerald-400">RESULT</div>
+                <div className="text-sm mt-1 text-emerald-100">{result.summary}</div>
+              </div>
+              {result.staged?.length > 0 && (
+                <div className="border border-zinc-800 bg-zinc-900/40 p-3 rounded-sm">
+                  <div className="data-label text-zinc-500 mb-2">STAGED UPDATES · {result.staged.length}</div>
+                  <div className="space-y-1.5 mono text-xs">
+                    {result.staged.map((s, i) => (
+                      <div key={i}>
+                        <span className="text-zinc-500">{s.column}:</span>{" "}
+                        <span className="text-zinc-300">{s.old || "(empty)"}</span> →{" "}
+                        <span className="text-blue-300">{s.new}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {result.sources_used?.length > 0 && (
+                <div className="border border-zinc-800 bg-zinc-900/40 p-3 rounded-sm">
+                  <div className="data-label text-zinc-500 mb-2">SOURCES USED · {result.sources_used.length}</div>
+                  <div className="space-y-1">
+                    {result.sources_used.map((s, i) => (
+                      <a key={i} href={s.url} target="_blank" rel="noreferrer" className="block text-xs text-blue-400 hover:text-blue-300 truncate mono">
+                        [{s.tier?.toUpperCase()}] {s.title || s.url}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <button
+                onClick={() => { onStaged(); }}
+                className="w-full bg-blue-600 hover:bg-blue-500 text-white py-2.5 rounded-sm font-medium"
+                data-testid="research-modal-done-btn"
+              >
+                Done — open Approval Queue
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

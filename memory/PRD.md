@@ -10,68 +10,60 @@ User-supplied Google Sheet (master):
 ## User Choices (explicit)
 - Google OAuth login (Sheets API access)
 - AI: **Claude Sonnet 4.5** (`claude-sonnet-4-5-20250929`) via emergentintegrations + Emergent Universal LLM Key
-- Web research: enabled (DuckDuckGo + scraping + LLM synthesis)
-- UI: dashboard + chat + approval queue (BOTH)
+- Web research: enabled, prioritizing trusted vendor/OEM sites
+- UI: dashboard + chat + approval queue + autonomous curator (BOTH + AGENT)
 - Approval workflow: stage all changes first → approve → write to sheet
-
-## User Personas
-- Race/performance builder (kart, mini bike, drag, oval)
-- Engine machinist
-- Database curator wanting precise, sourced specs
+- Build Lab: dropdown selections sourced from the user's sheet tabs
 
 ## Architecture
-- Backend: FastAPI + MongoDB + Google Sheets API + `emergentintegrations` (Claude Sonnet 4.5)
+- Backend: FastAPI + MongoDB + Google Sheets API + `emergentintegrations` (Claude Sonnet 4.5) + APScheduler
 - Frontend: React 19 + Tailwind + shadcn primitives + Phosphor Icons
-- Auth: Google OAuth 2.0 (Sheets scope), session signed via itsdangerous, http-only cookie
+- Auth: Google OAuth 2.0 + PKCE (Sheets scope), session signed via itsdangerous, http-only cookie
 - Data flow: live read from user's sheet → cache → AI ops → approval queue → write-back
 
-## Endpoints (key)
-- `GET /api/health`
-- `GET /api/auth/login` → Google OAuth URL
-- `GET /api/oauth/sheets/callback` → handles OAuth, sets session cookie, redirects
-- `POST /api/auth/logout`
-- `GET /api/auth/me`
-- `POST /api/sheets/connect { spreadsheet_id_or_url }`
-- `GET /api/sheets/tabs`
-- `GET /api/sheets/data?tab=...`
-- `POST /api/sheets/write_cell`
-- `POST /api/sheets/append`
-- `POST /api/ai/chat`
-- `POST /api/ai/audit { tab_name }`
-- `POST /api/ai/build { ... }`
-- `POST /api/ai/research { query }`
-- `GET /api/approvals?status=...`
-- `POST /api/approvals` (create)
-- `POST /api/approvals/{id}/approve`
-- `POST /api/approvals/{id}/reject`
-
-## Implemented (MVP, 2026-01)
-- Landing page with Google OAuth sign-in (Connect Google Sheet)
-- Connect sheet step (URL or ID)
+## Implemented (current state)
+- Landing page with Google OAuth sign-in (Sheets read+write)
+- PKCE-compliant OAuth callback handling
+- Connect sheet step (URL or ID, one-click default)
 - Dashboard with sidebar listing all 22 tabs, searchable
-- Sheet viewer: paginated, filterable, sortable rows; double-click cell to edit → stages to approval queue
-- AI Audit panel: per-tab issue detection (missing/duplicate/inconsistent/suspicious) with severity + confidence; one-click stage fix
-- AI Chat assistant with quick-starts, tab context awareness
-- Build Lab: compose engine spec → HP/torque/RPM/reliability estimate with compatibility warnings
-- Approval Queue with pending/applied/rejected filters; approve writes back to Google Sheet
-- Web Research integration (DuckDuckGo + scraping + Claude synthesis)
-- 6 confidence levels surfaced consistently as badges
-- Engineering-grade dark UI (Chivo/IBM Plex/Mono, blue-volt + red accents, sharp edges, grain hero)
+- Sheet viewer: paginated, filterable rows; double-click cell editing → approval queue; one-click "Deep research this row" with optional URL paste-in
+- AI Audit panel: per-tab issue detection with severity + 6-level confidence + one-click stage-fix
+- AI Chat assistant with engineering quick-starts and current-tab context awareness
+- **Build Lab with DROPDOWNS sourced from the user's actual sheet tabs**
+  - block/crank/rod/piston/camshaft/head/ignition pulled from corresponding sheet tabs
+  - carb/exhaust/fuel/use-case pulled from curated presets
+  - Each option shows a 4-spec summary inline
+- **Autonomous Curator Agent** (APScheduler-driven, 1-min tick):
+  - Power toggle, custom schedule, max approvals/run, web-research toggle, target-tab selection
+  - Round-robin tab selection based on least-recently-curated
+  - Per-run: refresh tab → identify top issue → research → synthesize → stage approval
+  - Full run history with action-level diff and source URLs
+- **Trusted Sources system** (NEW):
+  - User-managed list of vendor/OEM/manufacturer domains
+  - 4-tier classification (OEM / Manufacturer / Vendor / Community)
+  - Tier directly maps to confidence stamp on approvals
+  - Seed defaults (ARC Racing, Wiseco, Mikuni, Honda Engines, GoPowerSports, BMI Karts, NR Racing, 4Cycle.com, etc.)
+  - `site:` filter restricts DDG search to enabled trusted domains
+  - Highest-tier match wins the confidence stamp automatically
+- **Deep-research a specific row** (NEW): user can paste specific product URLs for direct scraping, or let the agent search trusted sources, then auto-stage all supported field-level updates
+- Approval Queue with pending/applied/rejected filters → approval writes back to Google Sheet
+- Graceful error handling for LLM budget exhaustion (402 instead of 500)
 
 ## Backlog (next sessions)
 - P0: Dyno log visualization (Recharts HP/torque curves)
 - P0: Cross-tab AI relationships / compatibility matrix generator
 - P1: Per-tab schema definitions (typed columns, validation)
 - P1: Bulk audit across all 22 tabs in one run
-- P1: Research → auto-stage findings as approvals
 - P1: Cam categorization tags (torque/street/race/drag/oval/etc.)
+- P1: Source-list import/export (share trusted-source lists between users)
 - P2: Stripe/team multi-user
 - P2: Export tables to CSV/PDF
 - P2: Inline source citations on every cell
 - P2: Dyno-vs-prediction delta tracking
+- P2: Apps Script bridge for users who don't want Google OAuth
 
 ## Setup Notes
-- `EMERGENT_LLM_KEY` set in backend .env (universal key)
+- `EMERGENT_LLM_KEY` set in backend .env (Universal key — user must top up when budget exhausts)
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_URI` set in backend .env
 - Redirect URI registered in Google Cloud Console: `https://dyno-parts-lab.preview.emergentagent.com/api/oauth/sheets/callback`
 - App is in OAuth "Testing" mode — user must be added as Test User in Google Cloud Console

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Robot, Power, Sparkle, ArrowsClockwise, Clock, Lightbulb, Eye, Brain } from "@phosphor-icons/react";
+import TrustedSources from "@/components/TrustedSources";
 
 export default function CuratorAgent({ tabs = [], onApprovalCreated }) {
   const [status, setStatus] = useState(null);
@@ -205,6 +206,8 @@ export default function CuratorAgent({ tabs = [], onApprovalCreated }) {
               control.
             </div>
           </div>
+
+          <TrustedSources />
         </div>
 
         {/* Runs feed */}
