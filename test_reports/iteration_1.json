@@ -1,0 +1,42 @@
+{
+  "summary": "Backend-only testing for Engine DB Agent. Created pytest suite covering health, OAuth login URL + state persistence, /api/auth/me 401, /api/auth/logout cookie clear, OAuth callback invalid-state redirect, and 401 gating on all 13 protected endpoints. All 22 tests passed. Server boots cleanly, all env vars load, oauth_states collection is populated by /api/auth/login.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/logout", "issue": "Endpoint has an unused `response: JSONResponse = None` parameter in the signature; harmless but should be removed for code clarity."},
+      {"endpoint": "/api/sheets/write_cell (internal)", "issue": "Inside approve_change(), write_cell/append_row are called as coroutines directly (passing user dict instead of Depends). It works because they are async functions accepting `user: dict`, but the type-hint default `Depends(current_user)` is bypassed. Functions are also re-implementing logic that should be extracted to a helper to avoid coupling endpoint signatures with internal logic."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_engine_db_agent.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "URL mismatch note: backend/.env OAUTH_REDIRECT_URI/FRONTEND_URL use https://3ab86c07-d16d-44c4-a91a-32897f2b0a76.preview.emergentagent.com but frontend/.env REACT_APP_BACKEND_URL is https://dyno-parts-lab.preview.emergentagent.com. Both currently resolve to the same backend, but OAuth redirect will land on the 3ab86c07 host (set in Google console) which is NOT what the user sees in the browser. After successful Google login the user is redirected to FRONTEND_URL/dashboard which is the 3ab86c07 host, not the dyno-parts-lab host that the React app is served from. This will break the post-login session because the cookie is set for the 3ab86c07 host but the SPA runs on dyno-parts-lab. ALIGN these env vars (set FRONTEND_URL + OAUTH_REDIRECT_URI to the same host as REACT_APP_BACKEND_URL, AND update the Google Cloud OAuth client's authorized redirect URI to match).",
+    "Consider extracting write_cell/append_row business logic into helper functions so /api/approvals/{id}/approve can call them without passing endpoint signatures."
+  ],
+  "critical_code_review_comments": [
+    "ENV/URL mismatch (HIGH): OAUTH_REDIRECT_URI and FRONTEND_URL in backend/.env point to a different preview host than REACT_APP_BACKEND_URL in frontend/.env. Session cookie is set for the backend host on /api/oauth/sheets/callback redirect, but the SPA is served from a different host -> the cookie will not be sent back on /api/auth/me. End-to-end auth flow is broken until these are aligned.",
+    "Cookie security (LOW): session cookie is set with samesite='lax' and secure=True; this is fine, but if the SPA host differs from the API host the cookie domain handling will break. Confirm both are on the same parent domain.",
+    "_condense() row formatting line 607 has dead-code ternary (`if False else`); the result is correct but the branch is unreachable. Clean up.",
+    "DDG scraping (/api/ai/research) is fragile - DuckDuckGo HTML layout can change and there is no fallback. Consider a real search API.",
+    "Approval apply path (approve_change) calls write_cell directly passing `user` dict, which works because the endpoint also accepts a plain dict, but mixing Depends signatures with direct calls is brittle. Extract internal helpers.",
+    "_col_letter is correct for A-ZZ but no test exercises columns beyond Z; not blocking.",
+    "No rate limiting on /api/ai/* endpoints - could lead to cost overruns. Consider adding throttling."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_engine_db_agent.py (new)"
+  ],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "skipped per request"},
+  "test_credentials": "Not applicable - Google OAuth flow cannot be tested end-to-end without a real Google account. /app/memory/test_credentials.md not present.",
+  "seed_data_creation": "None. Test only inserts a transient oauth_states row via /api/auth/login (consumed/discarded). No persistent test data created.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend public surface + auth gating fully verified. To test authenticated flows (sheets read/write, AI chat/audit/build/research, approvals) a valid edb_session cookie is needed, which requires completing the Google OAuth flow with a real Google account. The DEFAULT_SHEET_ID 1Yy3Sblxt0tOSUo_8f3i7hunRjY0I4ruoWlyCDSFovY0 must be shared with the authenticating user. Tests live in /app/backend/tests/test_engine_db_agent.py and use REACT_APP_BACKEND_URL from frontend/.env. The big open issue to recheck is the URL mismatch between backend OAUTH_REDIRECT_URI/FRONTEND_URL and frontend REACT_APP_BACKEND_URL - cookie-based auth will not work across different hosts.",
+  "rca of the issue": "No backend bug discovered in tested scope. The latent issue is configuration: OAUTH_REDIRECT_URI/FRONTEND_URL (backend/.env) reference a different preview host than REACT_APP_BACKEND_URL (frontend/.env). After OAuth callback succeeds, the backend issues Set-Cookie for its own host, then 302s the browser to FRONTEND_URL/dashboard. If the user opened the app on the dyno-parts-lab host, they end up on the 3ab86c07 host with a cookie scoped to 3ab86c07. Subsequent /api/auth/me calls from the SPA on dyno-parts-lab will not receive the cookie. Fix: pick ONE host, set REACT_APP_BACKEND_URL, FRONTEND_URL, OAUTH_REDIRECT_URI to that host, and add the redirect URI to the Google Cloud OAuth client."
+}

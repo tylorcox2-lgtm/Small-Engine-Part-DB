@@ -1,0 +1,35 @@
+import axios from "axios";
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+export const API = `${BACKEND_URL}/api`;
+
+const client = axios.create({
+  baseURL: API,
+  withCredentials: true,
+  timeout: 60000,
+});
+
+export const api = {
+  health: () => client.get("/health").then((r) => r.data),
+  me: () => client.get("/auth/me").then((r) => r.data),
+  loginUrl: () => client.get("/auth/login").then((r) => r.data),
+  logout: () => client.post("/auth/logout").then((r) => r.data),
+
+  connectSheet: (idOrUrl) =>
+    client.post("/sheets/connect", { spreadsheet_id_or_url: idOrUrl }).then((r) => r.data),
+  tabs: () => client.get("/sheets/tabs").then((r) => r.data),
+  tabData: (tab) => client.get(`/sheets/data`, { params: { tab } }).then((r) => r.data),
+  writeCell: (payload) => client.post("/sheets/write_cell", payload).then((r) => r.data),
+  appendRow: (payload) => client.post("/sheets/append", payload).then((r) => r.data),
+
+  chat: (payload) => client.post("/ai/chat", payload).then((r) => r.data),
+  chatHistory: (sessionId) => client.get(`/ai/chat/${sessionId}`).then((r) => r.data),
+  audit: (payload) => client.post("/ai/audit", payload).then((r) => r.data),
+  build: (payload) => client.post("/ai/build", payload).then((r) => r.data),
+  research: (payload) => client.post("/ai/research", payload).then((r) => r.data),
+
+  approvals: (status) => client.get("/approvals", { params: status ? { status } : {} }).then((r) => r.data),
+  createApproval: (payload) => client.post("/approvals", payload).then((r) => r.data),
+  approve: (id) => client.post(`/approvals/${id}/approve`).then((r) => r.data),
+  reject: (id) => client.post(`/approvals/${id}/reject`).then((r) => r.data),
+};
