@@ -236,8 +236,8 @@ async def current_user(request: Request) -> dict:
 
 
 # ---- Google OAuth helpers ----
-def _flow() -> Flow:
-    return Flow.from_client_config(
+def _flow(code_verifier: Optional[str] = None) -> Flow:
+    flow = Flow.from_client_config(
         {
             "web": {
                 "client_id": GOOGLE_CLIENT_ID,
@@ -248,7 +248,11 @@ def _flow() -> Flow:
         },
         scopes=SCOPES,
         redirect_uri=OAUTH_REDIRECT_URI,
+        autogenerate_code_verifier=True,
     )
+    if code_verifier is not None:
+        flow.code_verifier = code_verifier
+    return flow
 
 
 async def get_user_creds(user: dict) -> Credentials:
@@ -298,7 +302,13 @@ async def auth_login():
     flow = _flow()
     state = secrets.token_urlsafe(24)
     url, _ = flow.authorization_url(access_type="offline", prompt="consent", state=state)
-    await db.oauth_states.insert_one({"state": state, "created_at": iso(now_utc())})
+    await db.oauth_states.insert_one(
+        {
+            "state": state,
+            "code_verifier": flow.code_verifier,
+            "created_at": iso(now_utc()),
+        }
+    )
     return {"authorization_url": url}
 
 
@@ -309,12 +319,16 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
         return RedirectResponse(f"{FRONTEND_URL}/?error=invalid_state")
     await db.oauth_states.delete_one({"state": state})
 
-    flow = _flow()
+    flow = _flow(code_verifier=record.get("code_verifier"))
     import warnings
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        await asyncio.to_thread(flow.fetch_token, code=code)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            await asyncio.to_thread(flow.fetch_token, code=code)
+    except Exception as e:
+        logger.exception("OAuth fetch_token failed")
+        return RedirectResponse(f"{FRONTEND_URL}/?error=token_exchange_failed")
     creds = flow.credentials
 
     granted = set(creds.scopes or [])
