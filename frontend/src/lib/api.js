@@ -32,4 +32,11 @@ export const api = {
   createApproval: (payload) => client.post("/approvals", payload).then((r) => r.data),
   approve: (id) => client.post(`/approvals/${id}/approve`).then((r) => r.data),
   reject: (id) => client.post(`/approvals/${id}/reject`).then((r) => r.data),
+
+  partsOptions: () => client.get("/parts/options").then((r) => r.data),
+
+  agentStatus: () => client.get("/agent/status").then((r) => r.data),
+  agentSettings: (payload) => client.post("/agent/settings", payload).then((r) => r.data),
+  agentRunOnce: () => client.post("/agent/run_once").then((r) => r.data),
+  agentRuns: (limit = 20) => client.get("/agent/runs", { params: { limit } }).then((r) => r.data),
 };

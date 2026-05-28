@@ -7,11 +7,14 @@ import AuditPanel from "@/components/AuditPanel";
 import ChatPanel from "@/components/ChatPanel";
 import ApprovalQueue from "@/components/ApprovalQueue";
 import BuildConfigurator from "@/components/BuildConfigurator";
+import CuratorAgent from "@/components/CuratorAgent";
 import ConnectSheet from "@/components/ConnectSheet";
+import { Robot } from "@phosphor-icons/react";
 
 const VIEWS = {
   data: { label: "Database", icon: Database },
   audit: { label: "AI Audit", icon: Brain },
+  curator: { label: "Curator Agent", icon: Robot },
   build: { label: "Build Lab", icon: GitFork },
   approvals: { label: "Approvals", icon: ListChecks },
   chat: { label: "Assistant", icon: ChatCircleDots },
@@ -205,6 +208,7 @@ export default function Dashboard() {
           />
         )}
         {view === "build" && <BuildConfigurator />}
+        {view === "curator" && <CuratorAgent tabs={tabs} onApprovalCreated={loadPending} />}
         {view === "approvals" && (
           <ApprovalQueue
             onChange={loadPending}

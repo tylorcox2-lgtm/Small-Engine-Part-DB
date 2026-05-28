@@ -1,20 +1,19 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { GitFork, Sparkle, Warning, CheckCircle, Lightning } from "@phosphor-icons/react";
+import { GitFork, Sparkle, Warning, CheckCircle, Lightning, CaretDown } from "@phosphor-icons/react";
 
-const FIELDS = [
-  ["block", "Block (e.g. Predator 212 Hemi, GX390)"],
-  ["crankshaft", "Crankshaft (stock / billet / stroke)"],
-  ["rod", "Connecting rod (ARC 8350, billet 6.7\")"],
-  ["piston", "Piston (Wiseco, dome cc, compression height)"],
-  ["camshaft", "Camshaft (PZ 22 cam, 274/284 dur, 0.330 lift)"],
-  ["head", "Cylinder head (stock GX200 / 1.30 valves)"],
-  ["carburetor", "Carburetor (Mikuni VM22, Tillotson 24mm)"],
-  ["exhaust", "Exhaust (header diameter, length)"],
-  ["ignition", "Ignition (timing advance, coil type)"],
-  ["fuel", "Fuel (pump gas 91, E85, methanol)"],
-  ["use_case", "Use case (mini bike, drag, oval, kart)"],
-  ["notes", "Additional notes"],
+const SLOTS = [
+  ["block", "Block", "01_Blocks"],
+  ["crankshaft", "Crankshaft", "02_Crankshafts"],
+  ["rod", "Connecting rod", "03_Rods"],
+  ["piston", "Piston", "04_Pistons"],
+  ["camshaft", "Camshaft", "05_Camshafts"],
+  ["head", "Cylinder head", "06_Heads"],
+  ["carburetor", "Carburetor", "preset"],
+  ["exhaust", "Exhaust", "preset"],
+  ["ignition", "Ignition", "11_Ignition Coils"],
+  ["fuel", "Fuel", "preset"],
+  ["use_case", "Use case", "preset"],
 ];
 
 const RELIABILITY_CLS = {
@@ -26,9 +25,25 @@ const RELIABILITY_CLS = {
 
 export default function BuildConfigurator() {
   const [spec, setSpec] = useState({});
+  const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const [slots, setSlots] = useState(null);
+  const [loadingSlots, setLoadingSlots] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await api.partsOptions();
+        setSlots(r.slots || {});
+      } catch (e) {
+        setError(e?.response?.data?.detail || "Failed to load parts catalog");
+      } finally {
+        setLoadingSlots(false);
+      }
+    })();
+  }, []);
 
   const update = (k, v) => setSpec((s) => ({ ...s, [k]: v }));
 
@@ -38,6 +53,7 @@ export default function BuildConfigurator() {
     setResult(null);
     try {
       const cleaned = Object.fromEntries(Object.entries(spec).filter(([, v]) => v && v.trim()));
+      if (notes.trim()) cleaned.notes = notes.trim();
       const r = await api.build(cleaned);
       setResult(r);
     } catch (e) {
@@ -55,44 +71,53 @@ export default function BuildConfigurator() {
           <div className="data-label text-zinc-500">BUILD LAB · DYNO ESTIMATOR</div>
           <div className="text-xl font-bold tracking-tight">Compose &amp; predict</div>
         </div>
+        {loadingSlots && <span className="ml-auto ticker mono text-blue-300 text-xs">LOADING CATALOG…</span>}
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6 p-6 max-w-[1400px] mx-auto">
-        {/* Form */}
         <div className="border border-zinc-800 bg-zinc-950 p-5 rounded-sm space-y-4">
-          <div className="data-label text-zinc-500">BUILD SPEC</div>
-          {FIELDS.map(([k, label]) => (
-            <div key={k}>
-              <label className="data-label text-zinc-600 block mb-1">{label}</label>
-              {k === "notes" ? (
-                <textarea
-                  data-testid={`build-input-${k}`}
-                  value={spec[k] || ""}
-                  onChange={(e) => update(k, e.target.value)}
-                  rows={3}
-                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
-                />
-              ) : (
-                <input
-                  data-testid={`build-input-${k}`}
-                  value={spec[k] || ""}
-                  onChange={(e) => update(k, e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
-                />
-              )}
-            </div>
-          ))}
+          <div className="data-label text-zinc-500">BUILD SPEC · PICK FROM YOUR SHEET</div>
+
+          {SLOTS.map(([key, label, sourceTab]) => {
+            const slot = slots?.[key];
+            const options = slot?.options || [];
+            const value = spec[key] || "";
+            return (
+              <SlotPicker
+                key={key}
+                slotKey={key}
+                label={label}
+                sourceTab={slot?.tab || sourceTab}
+                options={options}
+                value={value}
+                onChange={(v) => update(key, v)}
+                source={slot?.source}
+              />
+            );
+          })}
+
+          <div>
+            <label className="data-label text-zinc-600 block mb-1">Additional notes (free text)</label>
+            <textarea
+              data-testid="build-input-notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              placeholder="timing advance, jetting, gearing, target RPM…"
+              className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+            />
+          </div>
+
           <button
             data-testid="run-build-btn"
             onClick={run}
-            disabled={loading || Object.keys(spec).length === 0}
+            disabled={loading || Object.keys(spec).filter((k) => spec[k]).length === 0}
             className="w-full inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white py-3 rounded-sm font-medium transition-colors"
           >
             {loading ? <span className="ticker mono">ESTIMATING DYNO…</span> : (<><Sparkle size={16} weight="fill" /> Estimate performance</>)}
           </button>
         </div>
 
-        {/* Result */}
         <div className="space-y-4">
           {error && (
             <div className="border border-red-900 bg-red-950/40 text-red-300 px-3 py-2 rounded-sm text-sm">{error}</div>
@@ -100,7 +125,7 @@ export default function BuildConfigurator() {
           {!result && !loading && (
             <div className="border border-zinc-800 bg-zinc-950 p-8 rounded-sm text-center text-zinc-500">
               <Lightning size={36} className="mx-auto mb-3 text-zinc-700" />
-              <div className="data-label text-zinc-600">FILL IN A BUILD AND HIT ESTIMATE</div>
+              <div className="data-label text-zinc-600">PICK PARTS AND HIT ESTIMATE</div>
             </div>
           )}
           {loading && (
@@ -144,6 +169,83 @@ export default function BuildConfigurator() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function SlotPicker({ slotKey, label, sourceTab, options, value, onChange, source }) {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const filtered = useMemo(() => {
+    if (!filter) return options;
+    const f = filter.toLowerCase();
+    return options.filter((o) => o.value.toLowerCase().includes(f) || (o.details || "").toLowerCase().includes(f));
+  }, [options, filter]);
+  const selected = options.find((o) => o.value === value);
+
+  return (
+    <div className="relative">
+      <div className="flex items-baseline justify-between mb-1">
+        <label className="data-label text-zinc-600">{label}</label>
+        <span className="text-[10px] mono text-zinc-600">
+          {source === "sheet" ? `from ${sourceTab}` : "preset"}
+        </span>
+      </div>
+      <button
+        type="button"
+        data-testid={`build-slot-${slotKey}`}
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between bg-zinc-900 border border-zinc-800 hover:border-zinc-700 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm text-left"
+      >
+        <div className="min-w-0 flex-1">
+          <div className={`truncate ${value ? "text-white" : "text-zinc-500"}`}>
+            {value || `Select ${label.toLowerCase()}…`}
+          </div>
+          {selected?.details && (
+            <div className="truncate text-[10px] text-zinc-500 mt-0.5">{selected.details}</div>
+          )}
+        </div>
+        <CaretDown size={12} className={`text-zinc-500 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="absolute z-30 left-0 right-0 mt-1 bg-zinc-950 border border-zinc-700 rounded-sm shadow-2xl max-h-72 overflow-hidden flex flex-col">
+          {options.length > 6 && (
+            <input
+              autoFocus
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="filter…"
+              className="bg-zinc-900 border-b border-zinc-800 px-3 py-2 text-xs mono outline-none focus:bg-zinc-900"
+              data-testid={`build-slot-filter-${slotKey}`}
+            />
+          )}
+          <div className="overflow-y-auto max-h-60">
+            {value && (
+              <button
+                onClick={() => { onChange(""); setOpen(false); setFilter(""); }}
+                className="w-full text-left px-3 py-2 text-xs text-zinc-500 hover:bg-zinc-900 border-b border-zinc-900 mono"
+              >
+                ✕ clear selection
+              </button>
+            )}
+            {filtered.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs mono text-zinc-600">no options</div>
+            ) : (
+              filtered.map((o, i) => (
+                <button
+                  key={`${o.value}-${i}`}
+                  data-testid={`build-option-${slotKey}-${i}`}
+                  onClick={() => { onChange(o.value); setOpen(false); setFilter(""); }}
+                  className={`w-full text-left px-3 py-2 text-sm hover:bg-zinc-900 border-b border-zinc-900 ${value === o.value ? "bg-blue-950/40 text-blue-200" : "text-zinc-200"}`}
+                >
+                  <div className="mono truncate">{o.value}</div>
+                  {o.details && <div className="text-[10px] text-zinc-500 truncate mt-0.5">{o.details}</div>}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -661,7 +661,16 @@ async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
             "created_at": iso(now_utc()),
         }
     )
-    reply = await chat.send_message(UserMessage(text=payload.message))
+    try:
+        reply = await chat.send_message(UserMessage(text=payload.message))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(
+                status_code=402,
+                detail="LLM budget exhausted. Top up the Emergent Universal Key.",
+            )
+        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     reply_text = reply if isinstance(reply, str) else str(reply)
 
     await db.chat_messages.insert_one(
@@ -733,7 +742,16 @@ async def ai_audit(payload: AuditRequest, user: dict = Depends(current_user)):
         f"Data (showing up to {payload.max_rows} rows):\n{table}"
     )
     chat = _make_chat(f"audit-{user['user_id']}-{payload.tab_name}-{uuid.uuid4()}", SYSTEM_BASE)
-    raw = await chat.send_message(UserMessage(text=prompt))
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(
+                status_code=402,
+                detail="LLM budget exhausted. Please top up the Emergent Universal Key (Profile → Universal Key → Add Balance).",
+            )
+        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))
@@ -791,7 +809,16 @@ async def ai_build(payload: BuildSpec, user: dict = Depends(current_user)):
         "Consider piston-to-valve clearance, cam-spring match, jetting vs flow, gearing and use case."
     )
     chat = _make_chat(f"build-{user['user_id']}-{uuid.uuid4()}", SYSTEM_BASE)
-    raw = await chat.send_message(UserMessage(text=prompt))
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(
+                status_code=402,
+                detail="LLM budget exhausted. Top up the Emergent Universal Key.",
+            )
+        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))
@@ -884,7 +911,16 @@ async def ai_research(payload: ResearchRequest, user: dict = Depends(current_use
         "Only include findings supported by the excerpts. Mark anything not directly supported as Estimated/Unverified."
     )
     chat = _make_chat(f"research-{user['user_id']}-{uuid.uuid4()}", SYSTEM_BASE)
-    raw = await chat.send_message(UserMessage(text=prompt))
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(
+                status_code=402,
+                detail="LLM budget exhausted. Top up the Emergent Universal Key.",
+            )
+        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))
@@ -969,6 +1005,478 @@ async def reject_change(approval_id: str, user: dict = Depends(current_user)):
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Approval not found or already decided")
     return {"ok": True}
+
+
+# ---- Build Lab dropdown options ----
+# Mapping build slots → sheet tab name (partial match) + fallback presets
+BUILD_SLOT_TABS = {
+    "block": ["block"],
+    "crankshaft": ["crank"],
+    "rod": ["rod"],
+    "piston": ["piston"],
+    "camshaft": ["cam"],
+    "head": ["head"],
+    "ignition": ["ignition", "coil"],
+}
+BUILD_SLOT_PRESETS = {
+    "carburetor": [
+        "Stock OEM",
+        "Mikuni VM22",
+        "Tillotson 24mm",
+        "PZ 22",
+        "Walbro WYK",
+        "Honda 19mm",
+    ],
+    "exhaust": [
+        "Stock muffler",
+        "Header (RLV B-91)",
+        "Header (ARC stinger)",
+        "Megaphone unmuffled",
+        "Side-pipe",
+        "Tuned pipe (2-stroke style)",
+    ],
+    "fuel": [
+        "Pump gas 87",
+        "Pump gas 91",
+        "Race gas 100",
+        "Race gas 110",
+        "E85",
+        "Methanol",
+        "Nitromethane blend",
+    ],
+    "use_case": [
+        "Mini bike street",
+        "Mini bike trail",
+        "Mini bike race",
+        "Go-kart sprint",
+        "Go-kart oval",
+        "Drag racing",
+        "Pulling tractor",
+        "Lawnmower racing",
+        "Generator / industrial",
+    ],
+}
+
+
+def _find_tab(tabs: list[dict], keywords: list[str]) -> Optional[str]:
+    for t in tabs:
+        name_lower = t["name"].lower()
+        if any(k in name_lower for k in keywords):
+            return t["name"]
+    return None
+
+
+@app.get("/api/parts/options")
+async def parts_options(user: dict = Depends(current_user)):
+    """Return dropdown options for each build-lab slot, sourced from the connected sheet."""
+    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+
+    result: dict[str, dict[str, Any]] = {}
+
+    # Load sheet-derived slots
+    for slot, keywords in BUILD_SLOT_TABS.items():
+        tab_name = _find_tab(sheet.get("tabs", []), keywords)
+        if not tab_name:
+            result[slot] = {"source": "preset", "tab": None, "options": []}
+            continue
+        cache = await db.sheet_cache.find_one(
+            {"user_id": user["user_id"], "tab": tab_name}, {"_id": 0}
+        )
+        if not cache:
+            try:
+                creds = await get_user_creds(user)
+                rng = f"'{tab_name}'"
+                values_resp = await asyncio.to_thread(
+                    lambda: _sheets_service(creds)
+                    .spreadsheets()
+                    .values()
+                    .get(spreadsheetId=sheet["spreadsheet_id"], range=rng)
+                    .execute()
+                )
+                values = values_resp.get("values", [])
+                headers = values[0] if values else []
+                rows = values[1:] if len(values) > 1 else []
+                cache = {"headers": headers, "rows": rows}
+                await db.sheet_cache.update_one(
+                    {"user_id": user["user_id"], "tab": tab_name},
+                    {"$set": {**cache, "cached_at": iso(now_utc())}},
+                    upsert=True,
+                )
+            except Exception:
+                cache = {"headers": [], "rows": []}
+
+        headers = cache.get("headers", [])
+        rows = cache.get("rows", [])
+
+        # Build display label: pick first non-empty cell of each row, prefer columns like name/part/model
+        label_idx = 0
+        for i, h in enumerate(headers):
+            if h and re.search(r"name|part|model|description|brand|mfg|spec", h, re.I):
+                label_idx = i
+                break
+
+        seen = set()
+        options: list[dict[str, str]] = []
+        for ri, row in enumerate(rows, start=1):
+            if not row or all(not str(c).strip() for c in row):
+                continue
+            label = (row[label_idx] if label_idx < len(row) else "").strip()
+            if not label:
+                # Fallback: first non-empty cell
+                label = next((str(c).strip() for c in row if str(c).strip()), "")
+            if not label or label in seen:
+                continue
+            seen.add(label)
+            # Build a small summary from the remaining cells
+            extras = []
+            for j, c in enumerate(row):
+                if j == label_idx:
+                    continue
+                if j < len(headers) and headers[j] and str(c).strip():
+                    extras.append(f"{headers[j]}: {c}")
+                if len(extras) >= 4:
+                    break
+            options.append({"value": label, "row_index": ri, "details": " · ".join(extras)})
+        result[slot] = {"source": "sheet", "tab": tab_name, "options": options}
+
+    # Add preset slots
+    for slot, opts in BUILD_SLOT_PRESETS.items():
+        result[slot] = {
+            "source": "preset",
+            "tab": None,
+            "options": [{"value": o, "row_index": 0, "details": ""} for o in opts],
+        }
+
+    return {"slots": result}
+
+
+# ---- Autonomous Curator Agent ----
+class AgentSettings(BaseModel):
+    enabled: bool = False
+    interval_minutes: int = 30
+    max_approvals_per_run: int = 3
+    target_tabs: list[str] = []  # empty = all tabs
+    do_research: bool = True
+
+
+class AgentStatus(BaseModel):
+    enabled: bool
+    interval_minutes: int
+    next_run_at: Optional[str] = None
+    last_run_at: Optional[str] = None
+    last_run_status: Optional[str] = None
+    last_run_summary: Optional[str] = None
+    is_running: bool = False
+    target_tabs: list[str] = []
+    max_approvals_per_run: int = 3
+    do_research: bool = True
+
+
+CURATOR_INSTRUCTION = (
+    "You are the autonomous Curator. Given a single tab of engine data, pick the TOP issue "
+    "that most needs correction (missing critical spec, suspicious measurement, weak source). "
+    "Output STRICT JSON only:\n"
+    '{ "row_index": <int 1-based>, "column": "<header>", '
+    '"current_value": "<current>", "proposed_value": "<corrected>", '
+    '"rationale": "<engineering reason, 1-2 sentences>", '
+    '"confidence": "OEM Verified|Manufacturer Verified|Dyno Verified|Community Verified|Estimated|Unverified", '
+    '"research_query": "<best web search query to verify this>" }\n'
+    "If nothing actionable, return: { \"row_index\": 0 }."
+)
+
+
+async def _curator_pick_target(user_id: str, target_tabs: list[str]) -> Optional[dict]:
+    sheet = await db.user_sheets.find_one({"user_id": user_id}, {"_id": 0})
+    if not sheet:
+        return None
+    candidates = target_tabs or [t["name"] for t in sheet.get("tabs", [])]
+    # Round-robin: pick the tab least recently audited
+    docs = await db.curator_state.find(
+        {"user_id": user_id, "tab_name": {"$in": candidates}}, {"_id": 0}
+    ).to_list(100)
+    seen_at = {d["tab_name"]: d.get("last_run_at", "0") for d in docs}
+    candidates_sorted = sorted(candidates, key=lambda t: seen_at.get(t, "0"))
+    if not candidates_sorted:
+        return None
+    return {"sheet": sheet, "tab_name": candidates_sorted[0]}
+
+
+async def _curator_run_once(user_id: str) -> dict:
+    started = now_utc()
+    run = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "started_at": iso(started),
+        "status": "running",
+        "actions": [],
+    }
+    await db.curator_runs.insert_one(run)
+
+    settings_doc = await db.curator_settings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    settings = AgentSettings(**{k: v for k, v in settings_doc.items() if k in AgentSettings.model_fields})
+
+    summary = ""
+    try:
+        target = await _curator_pick_target(user_id, settings.target_tabs)
+        if not target:
+            summary = "No sheet connected or no tabs available."
+            run["status"] = "no_target"
+        else:
+            user = await db.users.find_one({"user_id": user_id})
+            tab_name = target["tab_name"]
+            # Refresh cache
+            try:
+                creds = await get_user_creds(user)
+                rng = f"'{tab_name}'"
+                values_resp = await asyncio.to_thread(
+                    lambda: _sheets_service(creds)
+                    .spreadsheets()
+                    .values()
+                    .get(spreadsheetId=target["sheet"]["spreadsheet_id"], range=rng)
+                    .execute()
+                )
+                values = values_resp.get("values", [])
+                headers = values[0] if values else []
+                rows = values[1:] if len(values) > 1 else []
+                await db.sheet_cache.update_one(
+                    {"user_id": user_id, "tab": tab_name},
+                    {"$set": {"headers": headers, "rows": rows, "cached_at": iso(now_utc())}},
+                    upsert=True,
+                )
+            except Exception as exc:
+                logger.warning("Curator refresh failed for %s: %s", tab_name, exc)
+                cache = await db.sheet_cache.find_one({"user_id": user_id, "tab": tab_name}, {"_id": 0})
+                headers = (cache or {}).get("headers", [])
+                rows = (cache or {}).get("rows", [])
+
+            if not headers or not rows:
+                summary = f"Tab '{tab_name}' is empty."
+                run["status"] = "empty_tab"
+            else:
+                count = 0
+                for _ in range(settings.max_approvals_per_run):
+                    table = _condense(headers, rows, max_rows=60)
+                    prompt = (
+                        f"{CURATOR_INSTRUCTION}\n\nTab: {tab_name}\nHeaders: {headers}\n\nData:\n{table}"
+                    )
+                    chat = _make_chat(f"curator-{user_id}-{uuid.uuid4()}", SYSTEM_BASE)
+                    raw = await chat.send_message(UserMessage(text=prompt))
+                    raw_text = raw if isinstance(raw, str) else str(raw)
+                    try:
+                        pick = json.loads(_strip_json(raw_text))
+                    except Exception:
+                        run["actions"].append({"step": "parse_failed", "raw": raw_text[:300]})
+                        break
+
+                    if not pick.get("row_index") or pick.get("row_index") == 0:
+                        run["actions"].append({"step": "nothing_actionable"})
+                        break
+
+                    # Validate proposal
+                    col = pick.get("column")
+                    if col not in headers:
+                        run["actions"].append({"step": "invalid_column", "column": col})
+                        break
+
+                    proposed = pick.get("proposed_value", "")
+                    research_findings = []
+                    research_sources: list[dict[str, str]] = []
+                    if settings.do_research and pick.get("research_query"):
+                        try:
+                            sources = await _ddg_search(pick["research_query"], max_results=4)
+                            for s in sources[:2]:
+                                body = await _fetch_url(s["url"])
+                                research_findings.append({"url": s["url"], "title": s.get("title", ""), "excerpt": body[:1500]})
+                            research_sources = [{"title": s["title"], "url": s["url"]} for s in sources]
+
+                            # Synthesize: ask Claude to confirm/refine proposed value using web evidence
+                            if research_findings:
+                                synth_prompt = (
+                                    f"Validate this proposed correction against the web evidence.\n\n"
+                                    f"Tab: {tab_name}\nColumn: {col}\nCurrent value: {pick.get('current_value')}\n"
+                                    f"Proposed: {proposed}\n\nEvidence:\n"
+                                    + "\n\n".join(
+                                        f"[{r['title']}] {r['url']}\n{r['excerpt']}" for r in research_findings
+                                    )
+                                    + "\n\nReturn STRICT JSON only: "
+                                    '{ "final_value": "<value>", "confidence": "...", '
+                                    '"rationale": "<short>", "supported_by": "<best source url>" }'
+                                )
+                                chat2 = _make_chat(f"curator-synth-{uuid.uuid4()}", SYSTEM_BASE)
+                                raw2 = await chat2.send_message(UserMessage(text=synth_prompt))
+                                raw2t = raw2 if isinstance(raw2, str) else str(raw2)
+                                try:
+                                    refined = json.loads(_strip_json(raw2t))
+                                    if refined.get("final_value"):
+                                        proposed = refined["final_value"]
+                                    pick["confidence"] = refined.get("confidence", pick.get("confidence", "Estimated"))
+                                    pick["rationale"] = (
+                                        (pick.get("rationale", "") + " · " + refined.get("rationale", ""))
+                                        .strip(" ·")
+                                    )
+                                    if refined.get("supported_by"):
+                                        pick["source"] = refined["supported_by"]
+                                except Exception:
+                                    pass
+                        except Exception as e:
+                            logger.warning("Research step failed: %s", e)
+
+                    # Skip if proposed equals current (no-op)
+                    row_idx = int(pick["row_index"])
+                    if 1 <= row_idx <= len(rows):
+                        try:
+                            current_actual = rows[row_idx - 1][headers.index(col)]
+                        except Exception:
+                            current_actual = ""
+                        if (current_actual or "").strip() == (proposed or "").strip():
+                            run["actions"].append({"step": "no_change_needed", "row": row_idx, "column": col})
+                            continue
+                    else:
+                        run["actions"].append({"step": "row_out_of_range", "row": row_idx})
+                        continue
+
+                    # Create approval
+                    aid = str(uuid.uuid4())
+                    approval = {
+                        "id": aid,
+                        "user_id": user_id,
+                        "status": "pending",
+                        "created_at": iso(now_utc()),
+                        "tab_name": tab_name,
+                        "row_index": row_idx,
+                        "operation": "update",
+                        "cell_updates": {col: str(proposed)},
+                        "new_row": None,
+                        "rationale": pick.get("rationale", ""),
+                        "source": pick.get("source") or (research_sources[0]["url"] if research_sources else "ai-curator"),
+                        "confidence": pick.get("confidence", "Estimated"),
+                    }
+                    await db.approvals.insert_one(approval)
+                    run["actions"].append(
+                        {
+                            "step": "approval_created",
+                            "approval_id": aid,
+                            "tab": tab_name,
+                            "row": row_idx,
+                            "column": col,
+                            "old": pick.get("current_value"),
+                            "new": proposed,
+                            "research_sources": [s["url"] for s in research_sources[:2]],
+                        }
+                    )
+                    count += 1
+
+                summary = f"Curated {tab_name}: created {count} approval(s)."
+                run["status"] = "completed"
+
+            await db.curator_state.update_one(
+                {"user_id": user_id, "tab_name": tab_name},
+                {"$set": {"last_run_at": iso(now_utc())}},
+                upsert=True,
+            )
+
+    except Exception as e:
+        logger.exception("Curator run failed")
+        summary = f"Run failed: {e}"
+        run["status"] = "failed"
+
+    run["finished_at"] = iso(now_utc())
+    run["summary"] = summary
+    await db.curator_runs.update_one({"id": run["id"]}, {"$set": run})
+    await db.curator_settings.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "last_run_at": run["finished_at"],
+                "last_run_status": run["status"],
+                "last_run_summary": summary,
+            }
+        },
+        upsert=True,
+    )
+    return {"run_id": run["id"], "summary": summary, "status": run["status"], "actions": run["actions"]}
+
+
+# ---- Scheduler ----
+from apscheduler.schedulers.asyncio import AsyncIOScheduler  # noqa: E402
+
+scheduler = AsyncIOScheduler()
+
+
+async def _scheduled_curator_tick():
+    enabled_settings = await db.curator_settings.find({"enabled": True}, {"_id": 0}).to_list(50)
+    for s in enabled_settings:
+        try:
+            last = parse_iso(s["last_run_at"]) if s.get("last_run_at") else None
+            interval = timedelta(minutes=int(s.get("interval_minutes", 30)))
+            if last and now_utc() - last < interval:
+                continue
+            await _curator_run_once(s["user_id"])
+        except Exception as e:
+            logger.exception("Scheduled curator tick failed for user %s: %s", s.get("user_id"), e)
+
+
+@app.on_event("startup")
+async def _start_scheduler():
+    if not scheduler.running:
+        scheduler.add_job(_scheduled_curator_tick, "interval", minutes=1, id="curator_tick", replace_existing=True)
+        scheduler.start()
+        logger.info("Curator scheduler started")
+
+
+@app.get("/api/agent/status", response_model=AgentStatus)
+async def agent_status(user: dict = Depends(current_user)):
+    s = await db.curator_settings.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
+    next_run = None
+    if s.get("enabled") and s.get("last_run_at"):
+        try:
+            next_run = iso(parse_iso(s["last_run_at"]) + timedelta(minutes=int(s.get("interval_minutes", 30))))
+        except Exception:
+            next_run = None
+    elif s.get("enabled"):
+        next_run = iso(now_utc())
+    return AgentStatus(
+        enabled=bool(s.get("enabled", False)),
+        interval_minutes=int(s.get("interval_minutes", 30)),
+        next_run_at=next_run,
+        last_run_at=s.get("last_run_at"),
+        last_run_status=s.get("last_run_status"),
+        last_run_summary=s.get("last_run_summary"),
+        is_running=False,
+        target_tabs=list(s.get("target_tabs", [])),
+        max_approvals_per_run=int(s.get("max_approvals_per_run", 3)),
+        do_research=bool(s.get("do_research", True)),
+    )
+
+
+@app.post("/api/agent/settings", response_model=AgentStatus)
+async def update_agent_settings(settings: AgentSettings, user: dict = Depends(current_user)):
+    await db.curator_settings.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": settings.model_dump()},
+        upsert=True,
+    )
+    return await agent_status(user)  # type: ignore
+
+
+@app.post("/api/agent/run_once")
+async def agent_run_once(user: dict = Depends(current_user)):
+    return await _curator_run_once(user["user_id"])
+
+
+@app.get("/api/agent/runs")
+async def agent_runs(user: dict = Depends(current_user), limit: int = 20):
+    runs = (
+        await db.curator_runs.find(
+            {"user_id": user["user_id"]},
+            {"_id": 0, "user_id": 0},
+        )
+        .sort("started_at", -1)
+        .to_list(limit)
+    )
+    return {"items": runs}
 
 
 # ---- CORS ----
