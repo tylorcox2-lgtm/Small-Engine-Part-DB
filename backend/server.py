@@ -604,7 +604,12 @@ def _condense(headers: list[str], rows: list[list[str]], max_rows: int = 80) -> 
     lines.append("|" + "|".join(["---"] * len(headers)) + "|")
     for i, r in enumerate(selected, start=1):
         cells = [str(c).replace("|", "/") for c in r]
-        lines.append(f"| {i} | " + " | ".join(cells[1:] if len(cells) > len(headers) - 1 else cells) + " |") if False else lines.append("| " + " | ".join(cells) + " |")
+        # Pad/truncate to header width
+        if len(cells) < len(headers):
+            cells = cells + [""] * (len(headers) - len(cells))
+        else:
+            cells = cells[: len(headers)]
+        lines.append("| " + " | ".join(cells) + " |")
     if len(rows) > max_rows:
         lines.append(f"... ({len(rows) - max_rows} more rows truncated)")
     return "\n".join(lines)

@@ -73,5 +73,5 @@ User-supplied Google Sheet (master):
 ## Setup Notes
 - `EMERGENT_LLM_KEY` set in backend .env (universal key)
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_URI` set in backend .env
-- Redirect URI registered in Google Cloud Console: `https://3ab86c07-d16d-44c4-a91a-32897f2b0a76.preview.emergentagent.com/api/oauth/sheets/callback`
+- Redirect URI registered in Google Cloud Console: `https://dyno-parts-lab.preview.emergentagent.com/api/oauth/sheets/callback`
 - App is in OAuth "Testing" mode — user must be added as Test User in Google Cloud Console
