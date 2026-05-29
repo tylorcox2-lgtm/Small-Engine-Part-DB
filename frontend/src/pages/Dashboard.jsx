@@ -8,11 +8,15 @@ import ChatPanel from "@/components/ChatPanel";
 import ApprovalQueue from "@/components/ApprovalQueue";
 import BuildConfigurator from "@/components/BuildConfigurator";
 import CuratorAgent from "@/components/CuratorAgent";
+import ConfidenceHeatmap from "@/components/ConfidenceHeatmap";
+import CompatibilityMatrix from "@/components/CompatibilityMatrix";
 import ConnectSheet from "@/components/ConnectSheet";
-import { Robot } from "@phosphor-icons/react";
+import { Robot, ShieldCheck, Graph } from "@phosphor-icons/react";
 
 const VIEWS = {
   data: { label: "Database", icon: Database },
+  heatmap: { label: "Confidence", icon: ShieldCheck },
+  compat: { label: "Compatibility", icon: Graph },
   audit: { label: "AI Audit", icon: Brain },
   curator: { label: "Curator Agent", icon: Robot },
   build: { label: "Build Lab", icon: GitFork },
@@ -209,6 +213,8 @@ export default function Dashboard() {
         )}
         {view === "build" && <BuildConfigurator />}
         {view === "curator" && <CuratorAgent tabs={tabs} onApprovalCreated={loadPending} />}
+        {view === "heatmap" && <ConfidenceHeatmap />}
+        {view === "compat" && <CompatibilityMatrix />}
         {view === "approvals" && (
           <ApprovalQueue
             onChange={loadPending}

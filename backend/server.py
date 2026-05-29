@@ -1073,8 +1073,41 @@ async def approve_change(approval_id: str, user: dict = Depends(current_user)):
                     WriteCellIn(tab=doc["tab_name"], row_index=doc["row_index"], column=col, value=val),
                     user,
                 )
+                # Record cell metadata
+                await record_cell_metadata(
+                    user_id=user["user_id"],
+                    tab=doc["tab_name"],
+                    row_index=doc["row_index"],
+                    column=col,
+                    value=val,
+                    confidence=doc.get("confidence", "Unverified"),
+                    source_url=doc.get("source"),
+                    set_by=doc.get("source") or "user-approval",
+                )
         elif doc["operation"] == "append":
             await append_row(AppendRowIn(tab=doc["tab_name"], values=doc.get("new_row") or []), user)
+            # Refresh cache to know new row index, then record metadata for each populated cell
+            try:
+                cache_after = await db.sheet_cache.find_one(
+                    {"user_id": user["user_id"], "tab": doc["tab_name"]}, {"_id": 0}
+                )
+                if cache_after:
+                    new_row_idx = len(cache_after.get("rows", []))
+                    headers_after = cache_after.get("headers", [])
+                    for j, v in enumerate(doc.get("new_row") or []):
+                        if j < len(headers_after) and headers_after[j] and str(v).strip():
+                            await record_cell_metadata(
+                                user_id=user["user_id"],
+                                tab=doc["tab_name"],
+                                row_index=new_row_idx,
+                                column=headers_after[j],
+                                value=str(v),
+                                confidence=doc.get("confidence", "Unverified"),
+                                source_url=doc.get("source"),
+                                set_by=doc.get("source") or "user-approval",
+                            )
+            except Exception as exc:
+                logger.warning("Append metadata record failed: %s", exc)
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported operation {doc['operation']}")
     except HTTPException:
@@ -1276,15 +1309,15 @@ class AgentStatus(BaseModel):
 
 
 CURATOR_INSTRUCTION = (
-    "You are the autonomous Curator. Given a single tab of engine data, pick the TOP issue "
-    "that most needs correction (missing critical spec, suspicious measurement, weak source). "
-    "Output STRICT JSON only:\n"
+    "You are the autonomous Curator. Given a single tab of engine data and a list of cells that need "
+    "the most attention (currently Unverified or Estimated), pick the TOP issue that most needs "
+    "correction. Output STRICT JSON only:\n"
     '{ "row_index": <int 1-based>, "column": "<header>", '
     '"current_value": "<current>", "proposed_value": "<corrected>", '
     '"rationale": "<engineering reason, 1-2 sentences>", '
     '"confidence": "OEM Verified|Manufacturer Verified|Dyno Verified|Community Verified|Estimated|Unverified", '
     '"research_query": "<best web search query to verify this>" }\n'
-    "If nothing actionable, return: { \"row_index\": 0 }."
+    "If nothing actionable, return: { \"row_index\": 0 }. Prefer cells in the weakest_cells list."
 )
 
 
@@ -1357,10 +1390,32 @@ async def _curator_run_once(user_id: str) -> dict:
                 run["status"] = "empty_tab"
             else:
                 count = 0
+                # Fetch weak-cell hints from cell metadata
+                weak_cells: list[str] = []
+                try:
+                    weak_docs = (
+                        await db.cell_metadata.find(
+                            {
+                                "user_id": user_id,
+                                "tab": tab_name,
+                                "confidence": {"$in": ["Unverified", "Estimated"]},
+                            },
+                            {"_id": 0, "row_index": 1, "column": 1, "confidence": 1},
+                        ).to_list(40)
+                    )
+                    weak_cells = [
+                        f"(row {w['row_index']}, col '{w['column']}', tier {w['confidence']})"
+                        for w in weak_docs
+                    ]
+                except Exception:
+                    weak_cells = []
+                weak_hint = "Weakest tracked cells: " + "; ".join(weak_cells[:20]) if weak_cells else "No tracked weak cells yet."
+
                 for _ in range(settings.max_approvals_per_run):
                     table = _condense(headers, rows, max_rows=60)
                     prompt = (
-                        f"{CURATOR_INSTRUCTION}\n\nTab: {tab_name}\nHeaders: {headers}\n\nData:\n{table}"
+                        f"{CURATOR_INSTRUCTION}\n\nTab: {tab_name}\nHeaders: {headers}\n\n"
+                        f"{weak_hint}\n\nData:\n{table}"
                     )
                     chat = _make_chat(f"curator-{user_id}-{uuid.uuid4()}", SYSTEM_BASE)
                     raw = await chat.send_message(UserMessage(text=prompt))
@@ -2505,6 +2560,267 @@ async def ai_audit_all(payload: BulkAuditIn, user: dict = Depends(current_user))
         "total_medium": sum(s.get("medium", 0) for s in summary_by_tab),
         "total_low": sum(s.get("low", 0) for s in summary_by_tab),
         "by_tab": summary_by_tab,
+    }
+
+
+# ---- Cell-level confidence tracking ----
+CONFIDENCE_TIER = {
+    "OEM Verified": 6,
+    "Manufacturer Verified": 5,
+    "Dyno Verified": 4,
+    "Community Verified": 3,
+    "Estimated": 2,
+    "Unverified": 1,
+}
+
+
+async def record_cell_metadata(
+    user_id: str,
+    tab: str,
+    row_index: int,
+    column: str,
+    value: str,
+    confidence: str = "Unverified",
+    source_url: Optional[str] = None,
+    set_by: str = "user-manual-edit",
+) -> None:
+    """Upsert metadata for a single cell. Preserves up to 5 prior values."""
+    key = {"user_id": user_id, "tab": tab, "row_index": row_index, "column": column}
+    existing = await db.cell_metadata.find_one(key, {"_id": 0})
+    prior = []
+    if existing:
+        prior = existing.get("prior_values", [])
+        if existing.get("value") != value:
+            prior = (
+                [
+                    {
+                        "value": existing.get("value", ""),
+                        "confidence": existing.get("confidence"),
+                        "source_url": existing.get("source_url"),
+                        "set_by": existing.get("set_by"),
+                        "set_at": existing.get("set_at"),
+                    }
+                ]
+                + prior
+            )[:5]
+    doc = {
+        **key,
+        "value": value,
+        "confidence": confidence,
+        "source_url": source_url,
+        "set_by": set_by,
+        "set_at": iso(now_utc()),
+        "prior_values": prior,
+    }
+    await db.cell_metadata.update_one(key, {"$set": doc}, upsert=True)
+
+
+@app.get("/api/sheets/cell_metadata")
+async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_user)):
+    docs = (
+        await db.cell_metadata.find(
+            {"user_id": user["user_id"], "tab": tab},
+            {"_id": 0, "user_id": 0},
+        ).to_list(20000)
+    )
+    return {"tab": tab, "items": docs}
+
+
+@app.get("/api/sheets/confidence_heatmap")
+async def confidence_heatmap(user: dict = Depends(current_user)):
+    """Aggregate per-tab-per-column average confidence tier."""
+    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+    pipeline = [
+        {"$match": {"user_id": user["user_id"]}},
+        {
+            "$group": {
+                "_id": {"tab": "$tab", "column": "$column"},
+                "count": {"$sum": 1},
+                "tiers": {"$push": "$confidence"},
+            }
+        },
+    ]
+    rows = await db.cell_metadata.aggregate(pipeline).to_list(10000)
+    grid: dict[str, dict[str, dict[str, Any]]] = {}
+    for r in rows:
+        tab = r["_id"]["tab"]
+        col = r["_id"]["column"]
+        tiers_num = [CONFIDENCE_TIER.get(t, 1) for t in r["tiers"]]
+        avg = sum(tiers_num) / len(tiers_num) if tiers_num else 0
+        # Determine dominant label
+        from collections import Counter
+
+        counter = Counter(r["tiers"])
+        dominant = counter.most_common(1)[0][0] if counter else "Unverified"
+        grid.setdefault(tab, {})[col] = {
+            "count": r["count"],
+            "avg_tier": round(avg, 2),
+            "dominant": dominant,
+        }
+    return {
+        "tabs": [t["name"] for t in sheet.get("tabs", [])],
+        "grid": grid,
+    }
+
+
+@app.get("/api/sheets/cell_history")
+async def cell_history(
+    tab: str = Query(...),
+    row_index: int = Query(...),
+    column: str = Query(...),
+    user: dict = Depends(current_user),
+):
+    doc = await db.cell_metadata.find_one(
+        {"user_id": user["user_id"], "tab": tab, "row_index": row_index, "column": column},
+        {"_id": 0, "user_id": 0},
+    )
+    return doc or {"tab": tab, "row_index": row_index, "column": column, "value": None, "prior_values": []}
+
+
+# ---- Compatibility Matrix Engine ----
+COMPAT_INSTRUCTION = (
+    "You are a compatibility-checker for small single-cylinder engine builds. "
+    "Given a set of parts from the user's database, evaluate pairwise compatibility based on physical "
+    "dimensions, bolt patterns, lifter style, and Hemi vs non-Hemi status when relevant. "
+    "Output STRICT JSON only, no prose:\n"
+    '{ "summary": "<short>", "checks": [ '
+    '{ "category": "block_piston|block_head|crank_rod|rod_piston|piston_valve|cam_spring|cam_lifter|head_valve", '
+    '"left": { "tab": "<tab>", "row_index": <int>, "label": "<short>" }, '
+    '"right": { "tab": "<tab>", "row_index": <int>, "label": "<short>" }, '
+    '"status": "compatible|marginal|incompatible|unknown", '
+    '"rationale": "<engineering reason>", '
+    '"required_mods": [ "<modification, if any>" ] '
+    "} ] }\n"
+    "Only return checks you can substantiate from the supplied dimensions. Cap at 60 checks."
+)
+
+
+def _condense_for_compat(tab_name: str, headers: list, rows: list, max_rows: int = 12) -> str:
+    """Compact representation: tab name + first N rows as labeled JSON."""
+    out = [f"### {tab_name}"]
+    out.append("headers: " + ", ".join(headers))
+    for i, r in enumerate(rows[:max_rows], start=1):
+        pairs = []
+        for h, v in zip(headers, r):
+            if h and str(v).strip():
+                pairs.append(f"{h}={v}")
+        out.append(f"row {i}: " + " · ".join(pairs[:10]))
+    return "\n".join(out)
+
+
+COMPAT_RELEVANT_TABS = [
+    ("block", ["block"]),
+    ("crank", ["crank"]),
+    ("rod", ["rod"]),
+    ("piston", ["piston"]),
+    ("camshaft", ["cam"]),
+    ("head", ["head"]),
+    ("valves", ["valve"]),
+    ("springs", ["spring"]),
+]
+
+
+@app.post("/api/compatibility/build")
+async def build_compatibility_matrix(user: dict = Depends(current_user)):
+    """Build pairwise compatibility matrix using Claude. Caches result."""
+    user_id = user["user_id"]
+    sheet = await db.user_sheets.find_one({"user_id": user_id}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+
+    # Gather data from relevant tabs
+    creds = await get_user_creds(user)
+    svc = _sheets_service(creds)
+    parts_blocks: list[str] = []
+    available_tabs = sheet.get("tabs", [])
+    for _slot, keywords in COMPAT_RELEVANT_TABS:
+        tab_name = next(
+            (t["name"] for t in available_tabs if any(k in t["name"].lower() for k in keywords)),
+            None,
+        )
+        if not tab_name:
+            continue
+        try:
+            vresp = await asyncio.to_thread(
+                lambda tn=tab_name: svc.spreadsheets()
+                .values()
+                .get(spreadsheetId=sheet["spreadsheet_id"], range=f"'{tn}'")
+                .execute()
+            )
+            values = vresp.get("values", [])
+            headers = values[0] if values else []
+            rows = values[1:] if len(values) > 1 else []
+            if headers and rows:
+                parts_blocks.append(_condense_for_compat(tab_name, headers, rows, max_rows=12))
+        except Exception as exc:
+            logger.warning("compat tab load failed %s: %s", tab_name, exc)
+            continue
+
+    if not parts_blocks:
+        raise HTTPException(status_code=400, detail="No relevant tabs found")
+
+    prompt = (
+        f"{COMPAT_INSTRUCTION}\n\nParts data:\n\n"
+        + "\n\n".join(parts_blocks)
+        + "\n\nEvaluate compatibility now."
+    )
+    chat = _make_chat(f"compat-{user_id}-{uuid.uuid4()}", SYSTEM_BASE)
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(status_code=402, detail="LLM budget exhausted. Top up Universal Key.")
+        raise HTTPException(status_code=502, detail=f"AI error: {msg[:300]}")
+    raw_text = raw if isinstance(raw, str) else str(raw)
+    try:
+        data = json.loads(_strip_json(raw_text))
+    except Exception:
+        data = {"summary": raw_text[:400], "checks": []}
+
+    # Cache
+    matrix_doc = {
+        "user_id": user_id,
+        "summary": data.get("summary", ""),
+        "checks": data.get("checks", []),
+        "built_at": iso(now_utc()),
+    }
+    await db.compatibility_matrix.update_one(
+        {"user_id": user_id}, {"$set": matrix_doc}, upsert=True
+    )
+
+    # Build stats
+    statuses = [c.get("status", "unknown") for c in matrix_doc["checks"]]
+    stats = {
+        "total": len(statuses),
+        "compatible": statuses.count("compatible"),
+        "marginal": statuses.count("marginal"),
+        "incompatible": statuses.count("incompatible"),
+        "unknown": statuses.count("unknown"),
+    }
+    return {"summary": matrix_doc["summary"], "checks": matrix_doc["checks"], "stats": stats, "built_at": matrix_doc["built_at"]}
+
+
+@app.get("/api/compatibility/matrix")
+async def get_compatibility_matrix(user: dict = Depends(current_user)):
+    doc = await db.compatibility_matrix.find_one({"user_id": user["user_id"]}, {"_id": 0, "user_id": 0})
+    if not doc:
+        return {"built": False, "checks": [], "summary": "", "stats": None}
+    statuses = [c.get("status", "unknown") for c in doc.get("checks", [])]
+    return {
+        "built": True,
+        "summary": doc.get("summary", ""),
+        "checks": doc.get("checks", []),
+        "built_at": doc.get("built_at"),
+        "stats": {
+            "total": len(statuses),
+            "compatible": statuses.count("compatible"),
+            "marginal": statuses.count("marginal"),
+            "incompatible": statuses.count("incompatible"),
+            "unknown": statuses.count("unknown"),
+        },
     }
 
 

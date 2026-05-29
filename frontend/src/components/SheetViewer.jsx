@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon } from "@phosphor-icons/react";
+import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon, ShieldCheck } from "@phosphor-icons/react";
 import DynoChart from "@/components/DynoChart";
+import { confidenceStyle, CONFIDENCE_TIERS } from "@/lib/confidence";
 
 const IMAGE_COL_RE = /(image|photo|picture|img|pic)\b/i;
 const URL_RE = /^https?:\/\//i;
@@ -69,6 +70,9 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   const [researchRow, setResearchRow] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [findingImages, setFindingImages] = useState(false);
+  const [uploadingCell, setUploadingCell] = useState(null);
+  const [metadata, setMetadata] = useState({});  // key: `${row}-${col}` → meta
+  const [confidenceFilter, setConfidenceFilter] = useState("all"); // all | unverified | low_only
   const PAGE_SIZE = 50;
 
   const load = async () => {
@@ -78,6 +82,17 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
       const d = await api.tabData(tabName);
       setData(d);
       setPage(0);
+      // Load metadata in parallel
+      try {
+        const meta = await api.cellMetadata(tabName);
+        const map = {};
+        for (const m of meta.items || []) {
+          map[`${m.row_index - 1}-${m.column}`] = m;
+        }
+        setMetadata(map);
+      } catch (e) {
+        setMetadata({});
+      }
     } catch (e) {
       setError(e?.response?.data?.detail || "Failed to load tab");
     } finally {
@@ -96,10 +111,24 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   const filtered = useMemo(() => {
     if (!data) return [];
     const all = data.rows.map((row, i) => ({ row, i }));
-    if (!query) return all;
-    const q = query.toLowerCase();
-    return all.filter(({ row }) => row.some((c) => String(c).toLowerCase().includes(q)));
-  }, [data, query]);
+    let result = all;
+    if (query) {
+      const q = query.toLowerCase();
+      result = result.filter(({ row }) => row.some((c) => String(c).toLowerCase().includes(q)));
+    }
+    if (confidenceFilter !== "all") {
+      result = result.filter(({ i }) => {
+        // Check if any cell in row has the matching confidence
+        return data.headers.some((h) => {
+          const meta = metadata[`${i}-${h}`];
+          if (confidenceFilter === "unverified") return !meta || meta.confidence === "Unverified";
+          if (confidenceFilter === "low_only") return meta && ["Estimated", "Unverified"].includes(meta.confidence);
+          return false;
+        });
+      });
+    }
+    return result;
+  }, [data, query, confidenceFilter, metadata]);
 
   const paged = useMemo(() => {
     return filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -191,6 +220,17 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
               className="bg-transparent text-sm flex-1 outline-none placeholder:text-zinc-600 mono"
             />
           </div>
+          <select
+            data-testid="confidence-filter-select"
+            value={confidenceFilter}
+            onChange={(e) => { setConfidenceFilter(e.target.value); setPage(0); }}
+            className="bg-zinc-900 border border-zinc-800 px-2 py-1.5 text-xs mono uppercase outline-none rounded-sm hover:border-zinc-700"
+            title="Confidence filter"
+          >
+            <option value="all">all rows</option>
+            <option value="low_only">weak only</option>
+            <option value="unverified">unverified only</option>
+          </select>
           <button
             data-testid="find-images-btn"
             onClick={async () => {
@@ -241,6 +281,24 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
         </div>
       ) : !data ? null : (
         <>
+          {Object.keys(metadata).length > 0 && (
+            <div className="border-b border-zinc-800 bg-zinc-950/60 px-6 py-2 flex items-center gap-3 text-xs">
+              <ShieldCheck size={12} className="text-blue-400" />
+              <span className="data-label text-zinc-500">CONFIDENCE LEGEND</span>
+              {CONFIDENCE_TIERS.map((t) => {
+                const count = Object.values(metadata).filter((m) => m.confidence === t.label).length;
+                if (count === 0) return null;
+                return (
+                  <span key={t.label} className="flex items-center gap-1.5 mono">
+                    <span className="inline-block h-3 w-1" style={{ background: t.border }} />
+                    <span className={`${t.text}`}>{t.short}</span>
+                    <span className="text-zinc-500">{count}</span>
+                  </span>
+                );
+              })}
+              <span className="text-zinc-700 ml-auto">tracked: {Object.keys(metadata).length} cells</span>
+            </div>
+          )}
           <DynoChart headers={data.headers} rows={data.rows} />
           <div className="flex-1 overflow-auto">
           <table className="w-full text-sm border-collapse">
@@ -296,10 +354,26 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                       const cell = row[j] ?? "";
                       const isEditing = editing && editing.row === i && editing.col === j;
                       const isBusy = busyCell === `${i}-${j}`;
+                      const meta = metadata[`${i}-${data.headers[j]}`];
+                      const tier = meta ? confidenceStyle(meta.confidence) : null;
+                      const borderStyle = tier
+                        ? { borderLeft: `3px solid ${tier.border}` }
+                        : { borderLeft: "3px solid transparent" };
+                      const tooltipParts = meta
+                        ? [
+                            `${data.headers[j]}: ${cell}`,
+                            `${meta.confidence}`,
+                            meta.source_url ? `source: ${meta.source_url}` : null,
+                            meta.set_by ? `set by: ${meta.set_by}` : null,
+                            meta.set_at ? `set at: ${new Date(meta.set_at).toLocaleString()}` : null,
+                          ].filter(Boolean).join("\n")
+                        : "";
                       return (
                         <td
                           key={j}
                           onDoubleClick={() => beginEdit(i, j, cell)}
+                          title={tooltipParts}
+                          style={borderStyle}
                           className={`px-3 py-1.5 border-r border-zinc-900 cell-edit mono align-top text-zinc-200 max-w-[280px]`}
                         >
                           {isEditing ? (

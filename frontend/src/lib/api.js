@@ -48,6 +48,13 @@ export const api = {
   },
   auditAll: (payload) => client.post("/ai/audit_all", payload, { timeout: 300000 }).then((r) => r.data),
 
+  cellMetadata: (tab) => client.get("/sheets/cell_metadata", { params: { tab } }).then((r) => r.data),
+  cellHistory: (tab, row_index, column) => client.get("/sheets/cell_history", { params: { tab, row_index, column } }).then((r) => r.data),
+  confidenceHeatmap: () => client.get("/sheets/confidence_heatmap").then((r) => r.data),
+
+  compatBuild: () => client.post("/compatibility/build", {}, { timeout: 300000 }).then((r) => r.data),
+  compatGet: () => client.get("/compatibility/matrix").then((r) => r.data),
+
   listSources: () => client.get("/sources").then((r) => r.data),
   addSource: (payload) => client.post("/sources", payload).then((r) => r.data),
   updateSource: (id, payload) => client.patch(`/sources/${id}`, payload).then((r) => r.data),
