@@ -24,6 +24,18 @@ export function AuthProvider({ children }) {
 
   const signIn = async () => {
     const { authorization_url } = await api.loginUrl();
+    // Break out of any parent iframe (e.g. Emergent preview) — Google OAuth
+    // refuses to run inside iframes.
+    try {
+      if (window.top && window.top !== window) {
+        window.top.location.href = authorization_url;
+        return;
+      }
+    } catch (e) {
+      // Cross-origin parent — fall back to opening in a new window
+      window.open(authorization_url, "_blank", "noopener,noreferrer");
+      return;
+    }
     window.location.href = authorization_url;
   };
 
