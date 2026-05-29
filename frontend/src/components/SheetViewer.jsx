@@ -1,6 +1,36 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe } from "@phosphor-icons/react";
+import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon } from "@phosphor-icons/react";
+
+const IMAGE_COL_RE = /(image|photo|picture|img|pic)\b/i;
+const URL_RE = /^https?:\/\//i;
+
+function isImageColumn(name) {
+  return name && IMAGE_COL_RE.test(name);
+}
+
+function ImageCell({ url, onOpen }) {
+  if (!url || !URL_RE.test(url)) {
+    return <span className="text-zinc-700 text-xs">—</span>;
+  }
+  return (
+    <button
+      onClick={() => onOpen(url)}
+      className="block border border-zinc-800 hover:border-blue-500 transition-colors rounded-sm overflow-hidden bg-zinc-900"
+    >
+      <img
+        src={url}
+        alt="part"
+        className="h-14 w-14 object-cover"
+        loading="lazy"
+        onError={(e) => {
+          e.target.style.display = "none";
+          e.target.parentNode.innerHTML = `<span class='mono text-[10px] text-zinc-500 px-2 block'>broken img</span>`;
+        }}
+      />
+    </button>
+  );
+}
 
 export default function SheetViewer({ tabName, onCreateApproval }) {
   const [data, setData] = useState(null);
@@ -14,6 +44,8 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   const [newRow, setNewRow] = useState([]);
   const [page, setPage] = useState(0);
   const [researchRow, setResearchRow] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
+  const [findingImages, setFindingImages] = useState(false);
   const PAGE_SIZE = 50;
 
   const load = async () => {
@@ -137,6 +169,26 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             />
           </div>
           <button
+            data-testid="find-images-btn"
+            onClick={async () => {
+              setFindingImages(true);
+              try {
+                const r = await api.findImages({ tab: tabName, max_rows: 25, only_empty: true });
+                onCreateApproval?.();
+                await load();
+                alert(`${r.summary}\nImage column: ${r.image_column}`);
+              } catch (e) {
+                alert(e?.response?.data?.detail || "Find images failed");
+              } finally {
+                setFindingImages(false);
+              }
+            }}
+            disabled={findingImages}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-emerald-700 bg-emerald-900/30 hover:bg-emerald-900/60 disabled:opacity-60 text-emerald-200 rounded-sm text-sm transition-colors"
+          >
+            <ImageIcon size={14} weight="fill" /> {findingImages ? <span className="ticker mono">FINDING…</span> : "Find images"}
+          </button>
+          <button
             data-testid="add-row-btn"
             onClick={() => {
               setStagingRow(true);
@@ -245,6 +297,8 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                                 <X size={14} />
                               </button>
                             </div>
+                          ) : isImageColumn(data.headers[j]) ? (
+                            <ImageCell url={cell} onOpen={setImagePreview} />
                           ) : (
                             <div className="flex items-center justify-between group">
                               <span className="truncate text-xs whitespace-pre-wrap break-words">
@@ -318,6 +372,28 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             setResearchRow(null);
           }}
         />
+      )}
+
+      {imagePreview && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-8 cursor-zoom-out"
+          onClick={() => setImagePreview(null)}
+        >
+          <img
+            src={imagePreview}
+            alt="enlarged part"
+            className="max-h-[90vh] max-w-[90vw] object-contain border border-zinc-700"
+          />
+          <a
+            href={imagePreview}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 mono text-xs text-blue-300 hover:text-blue-200 underline px-3 py-1 bg-zinc-900/80 border border-zinc-700 rounded-sm"
+          >
+            open original ↗
+          </a>
+        </div>
       )}
     </div>
   );

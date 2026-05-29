@@ -214,7 +214,7 @@ export default function Dashboard() {
             onChange={loadPending}
           />
         )}
-        {view === "chat" && <ChatPanel currentTab={activeTab} />}
+        {view === "chat" && <ChatPanel currentTab={activeTab} onChange={async () => { await loadTabs(); await loadPending(); }} />}
         {view === "data" && !activeTab && (
           <div className="flex-1 flex items-center justify-center text-zinc-500">
             <div className="text-center">

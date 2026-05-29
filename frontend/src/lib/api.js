@@ -46,4 +46,10 @@ export const api = {
   updateSource: (id, payload) => client.patch(`/sources/${id}`, payload).then((r) => r.data),
   deleteSource: (id) => client.delete(`/sources/${id}`).then((r) => r.data),
   seedDefaultSources: () => client.post("/sources/seed_defaults").then((r) => r.data),
+
+  addColumn: (payload) => client.post("/sheets/add_column", payload).then((r) => r.data),
+  addTab: (payload) => client.post("/sheets/add_tab", payload).then((r) => r.data),
+  findImages: (payload) => client.post("/agent/find_images", payload).then((r) => r.data),
+  architectPlan: (instruction) => client.post("/architect/plan", { instruction }).then((r) => r.data),
+  architectExecute: (planId) => client.post("/architect/execute", { plan_id: planId }).then((r) => r.data),
 };

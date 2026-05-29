@@ -1848,6 +1848,533 @@ async def research_specific_row(payload: ResearchPartRequest, user: dict = Depen
     }
 
 
+# ---- Schema mutations: add column / add tab ----
+class AddColumnIn(BaseModel):
+    tab: str
+    header: str
+    after_column: Optional[str] = None  # if None, append at end
+
+
+@app.post("/api/sheets/add_column")
+async def add_column(payload: AddColumnIn, user: dict = Depends(current_user)):
+    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+    creds = await get_user_creds(user)
+    svc = _sheets_service(creds)
+
+    # Fetch current sheet metadata to find sheetId + current col count
+    meta = await asyncio.to_thread(
+        lambda: svc.spreadsheets().get(spreadsheetId=sheet["spreadsheet_id"], includeGridData=False).execute()
+    )
+    target = next((s for s in meta.get("sheets", []) if s["properties"]["title"] == payload.tab), None)
+    if not target:
+        raise HTTPException(status_code=400, detail=f"Tab '{payload.tab}' not found")
+    sheet_id = target["properties"]["sheetId"]
+    col_count = target["properties"].get("gridProperties", {}).get("columnCount", 26)
+
+    # Get existing headers
+    rng = f"'{payload.tab}'!1:1"
+    values_resp = await asyncio.to_thread(
+        lambda: svc.spreadsheets().values().get(spreadsheetId=sheet["spreadsheet_id"], range=rng).execute()
+    )
+    headers = (values_resp.get("values") or [[]])[0]
+    if payload.header in headers:
+        raise HTTPException(status_code=400, detail=f"Column '{payload.header}' already exists")
+
+    insert_idx = len(headers)
+    if payload.after_column:
+        try:
+            insert_idx = headers.index(payload.after_column) + 1
+        except ValueError:
+            insert_idx = len(headers)
+
+    # If we need to insert (not just append), use batchUpdate insertDimension
+    requests = []
+    if insert_idx < len(headers):
+        # Make sure there's room — if at exactly col_count, append a column first
+        if len(headers) + 1 > col_count:
+            requests.append(
+                {
+                    "appendDimension": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "length": 1,
+                    }
+                }
+            )
+        requests.append(
+            {
+                "insertDimension": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "startIndex": insert_idx,
+                        "endIndex": insert_idx + 1,
+                    },
+                    "inheritFromBefore": True,
+                }
+            }
+        )
+        if requests:
+            await asyncio.to_thread(
+                lambda: svc.spreadsheets()
+                .batchUpdate(spreadsheetId=sheet["spreadsheet_id"], body={"requests": requests})
+                .execute()
+            )
+
+    # Write the header value
+    col_letter = _col_letter(insert_idx)
+    write_rng = f"'{payload.tab}'!{col_letter}1"
+    await asyncio.to_thread(
+        lambda: svc.spreadsheets()
+        .values()
+        .update(
+            spreadsheetId=sheet["spreadsheet_id"],
+            range=write_rng,
+            valueInputOption="USER_ENTERED",
+            body={"values": [[payload.header]]},
+        )
+        .execute()
+    )
+
+    # Invalidate cache
+    await db.sheet_cache.delete_one({"user_id": user["user_id"], "tab": payload.tab})
+
+    return {"ok": True, "tab": payload.tab, "column": payload.header, "index": insert_idx}
+
+
+class AddTabIn(BaseModel):
+    name: str
+    headers: list[str] = []
+
+
+@app.post("/api/sheets/add_tab")
+async def add_tab(payload: AddTabIn, user: dict = Depends(current_user)):
+    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+    creds = await get_user_creds(user)
+    svc = _sheets_service(creds)
+
+    body = {"requests": [{"addSheet": {"properties": {"title": payload.name}}}]}
+    try:
+        resp = await asyncio.to_thread(
+            lambda: svc.spreadsheets().batchUpdate(spreadsheetId=sheet["spreadsheet_id"], body=body).execute()
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Add tab failed: {e}")
+
+    if payload.headers:
+        write_rng = f"'{payload.name}'!A1"
+        await asyncio.to_thread(
+            lambda: svc.spreadsheets()
+            .values()
+            .update(
+                spreadsheetId=sheet["spreadsheet_id"],
+                range=write_rng,
+                valueInputOption="USER_ENTERED",
+                body={"values": [payload.headers]},
+            )
+            .execute()
+        )
+
+    # Update cached tabs list
+    new_sheet_id = resp.get("replies", [{}])[0].get("addSheet", {}).get("properties", {}).get("sheetId")
+    new_tab_entry = {
+        "name": payload.name,
+        "sheet_id": new_sheet_id,
+        "rows": 1000,
+        "cols": max(26, len(payload.headers)),
+    }
+    await db.user_sheets.update_one(
+        {"user_id": user["user_id"]},
+        {"$push": {"tabs": new_tab_entry}},
+    )
+
+    return {"ok": True, "name": payload.name, "sheet_id": new_sheet_id, "headers": payload.headers}
+
+
+# ---- Image scraping from product pages ----
+async def _find_product_image(url: str) -> Optional[str]:
+    """Fetch a URL and return the best candidate product image URL."""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    }
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
+            r = await http.get(url, headers=headers)
+            html = r.text
+            final_url = str(r.url)
+    except Exception:
+        return None
+    soup = BeautifulSoup(html, "lxml")
+
+    candidates: list[tuple[int, str]] = []  # (score, url)
+
+    # 1) OG image — usually the canonical product image
+    og = soup.find("meta", attrs={"property": "og:image"}) or soup.find(
+        "meta", attrs={"name": "og:image"}
+    )
+    if og and og.get("content"):
+        candidates.append((100, og["content"]))
+
+    # 2) Twitter card image
+    tw = soup.find("meta", attrs={"name": "twitter:image"}) or soup.find(
+        "meta", attrs={"property": "twitter:image"}
+    )
+    if tw and tw.get("content"):
+        candidates.append((90, tw["content"]))
+
+    # 3) JSON-LD product image
+    for ld in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        try:
+            data = json.loads(ld.string or "{}")
+        except Exception:
+            continue
+        items = data if isinstance(data, list) else [data]
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            img = it.get("image")
+            if isinstance(img, list) and img:
+                candidates.append((80, img[0] if isinstance(img[0], str) else img[0].get("url", "")))
+            elif isinstance(img, str):
+                candidates.append((80, img))
+            elif isinstance(img, dict) and img.get("url"):
+                candidates.append((80, img["url"]))
+
+    # 4) <img> tags — score by alt text & size hints
+    skip_patterns = re.compile(r"(logo|icon|sprite|banner|placeholder|loading|spinner|nav-|menu-)", re.I)
+    for img in soup.find_all("img"):
+        src = img.get("data-src") or img.get("src") or img.get("data-original") or ""
+        if not src or src.startswith("data:"):
+            continue
+        if skip_patterns.search(src):
+            continue
+        score = 30
+        alt = (img.get("alt") or "").lower()
+        if "product" in alt or "part" in alt:
+            score += 20
+        # Size hints
+        try:
+            w = int(img.get("width", 0))
+            h = int(img.get("height", 0))
+            if w >= 300 or h >= 300:
+                score += 15
+        except Exception:
+            pass
+        if any(k in src for k in ["product", "images/", "/img/", "cdn", "thumb_large", "large_"]):
+            score += 10
+        candidates.append((score, src))
+
+    if not candidates:
+        return None
+
+    # Resolve relative URLs
+    from urllib.parse import urljoin
+
+    candidates.sort(key=lambda x: -x[0])
+    for _, raw in candidates:
+        if not raw:
+            continue
+        absolute = urljoin(final_url, raw)
+        if absolute.startswith("http"):
+            return absolute
+    return None
+
+
+IMAGE_COLUMN_RE = re.compile(r"(image|photo|picture|img|pic)\b", re.I)
+
+
+def _is_image_column(name: str) -> bool:
+    return bool(name and IMAGE_COLUMN_RE.search(name))
+
+
+class FindImagesIn(BaseModel):
+    tab: str
+    image_column: Optional[str] = None  # if None, auto-detect or create
+    max_rows: int = 20
+    only_empty: bool = True
+
+
+@app.post("/api/agent/find_images")
+async def agent_find_images(payload: FindImagesIn, user: dict = Depends(current_user)):
+    """For each row in the tab, find a product image from trusted sources and stage update."""
+    user_id = user["user_id"]
+    sheet = await db.user_sheets.find_one({"user_id": user_id}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+
+    # Load tab data
+    cache = await db.sheet_cache.find_one({"user_id": user_id, "tab": payload.tab}, {"_id": 0})
+    if not cache:
+        try:
+            creds = await get_user_creds(user)
+            rng = f"'{payload.tab}'"
+            values_resp = await asyncio.to_thread(
+                lambda: _sheets_service(creds)
+                .spreadsheets()
+                .values()
+                .get(spreadsheetId=sheet["spreadsheet_id"], range=rng)
+                .execute()
+            )
+            values = values_resp.get("values", [])
+            headers = values[0] if values else []
+            rows = values[1:] if len(values) > 1 else []
+            await db.sheet_cache.update_one(
+                {"user_id": user_id, "tab": payload.tab},
+                {"$set": {"headers": headers, "rows": rows, "cached_at": iso(now_utc())}},
+                upsert=True,
+            )
+            cache = {"headers": headers, "rows": rows}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to load tab: {e}")
+
+    headers = cache.get("headers", [])
+    rows = cache.get("rows", [])
+
+    # Determine image column
+    img_col = payload.image_column
+    if not img_col:
+        img_col = next((h for h in headers if _is_image_column(h)), None)
+    if not img_col:
+        # Auto-add an "Image URL" column
+        try:
+            await add_column(AddColumnIn(tab=payload.tab, header="Image URL"), user)
+            img_col = "Image URL"
+            # Refresh cache
+            await db.sheet_cache.delete_one({"user_id": user_id, "tab": payload.tab})
+            creds = await get_user_creds(user)
+            rng = f"'{payload.tab}'"
+            values_resp = await asyncio.to_thread(
+                lambda: _sheets_service(creds)
+                .spreadsheets()
+                .values()
+                .get(spreadsheetId=sheet["spreadsheet_id"], range=rng)
+                .execute()
+            )
+            values = values_resp.get("values", [])
+            headers = values[0] if values else []
+            rows = values[1:] if len(values) > 1 else []
+            await db.sheet_cache.update_one(
+                {"user_id": user_id, "tab": payload.tab},
+                {"$set": {"headers": headers, "rows": rows, "cached_at": iso(now_utc())}},
+                upsert=True,
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Auto-create image column failed: {e}")
+
+    try:
+        img_col_idx = headers.index(img_col)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Image column '{img_col}' not in headers")
+
+    staged = []
+    visited = 0
+    for i, row in enumerate(rows, start=1):
+        if visited >= payload.max_rows:
+            break
+        if not row or all(not str(c).strip() for c in row):
+            continue
+        existing = row[img_col_idx] if img_col_idx < len(row) else ""
+        if payload.only_empty and existing and existing.strip():
+            continue
+
+        # Build natural part identity
+        pairs = []
+        for h, v in zip(headers, row):
+            if h and str(v).strip() and h != img_col and not _is_image_column(h):
+                pairs.append(f"{h}: {v}")
+        identity = " · ".join(pairs[:6])
+        if not identity:
+            continue
+        visited += 1
+
+        try:
+            search_q = f"{identity} product image"
+            hits, _tier = await _trusted_search(user_id, search_q, max_per_tier=2)
+            chosen_url: Optional[str] = None
+            chosen_page: Optional[str] = None
+            chosen_tier: str = "community"
+            for h in hits[:5]:
+                img_url = await _find_product_image(h["url"])
+                if img_url:
+                    chosen_url = img_url
+                    chosen_page = h["url"]
+                    chosen_tier = h.get("tier", "community")
+                    break
+
+            if not chosen_url:
+                continue
+
+            aid = str(uuid.uuid4())
+            approval = {
+                "id": aid,
+                "user_id": user_id,
+                "status": "pending",
+                "created_at": iso(now_utc()),
+                "tab_name": payload.tab,
+                "row_index": i,
+                "operation": "update",
+                "cell_updates": {img_col: chosen_url},
+                "new_row": None,
+                "rationale": f"Found product image from {_domain_of(chosen_page or '')}",
+                "source": chosen_page,
+                "confidence": TIER_TO_CONFIDENCE.get(chosen_tier, "Community Verified"),
+            }
+            await db.approvals.insert_one(approval)
+            staged.append(
+                {
+                    "approval_id": aid,
+                    "row": i,
+                    "image_url": chosen_url,
+                    "source_page": chosen_page,
+                    "tier": chosen_tier,
+                }
+            )
+        except Exception as exc:
+            logger.warning("find_images for row %s failed: %s", i, exc)
+            continue
+
+    return {
+        "summary": f"Scanned {visited} rows in '{payload.tab}', staged {len(staged)} image updates.",
+        "image_column": img_col,
+        "staged": staged,
+    }
+
+
+# ---- Architect Mode: NL → plan → execute ----
+class ArchitectIn(BaseModel):
+    instruction: str
+
+
+ARCHITECT_INSTRUCTION = (
+    "You are the Database Architect. The user will give you a natural-language command to extend or "
+    "improve their engine parts database. Output a STRICT JSON plan of operations, no prose, no code fences. "
+    "Available operations:\n"
+    '- { "op": "add_column", "tab": "<tab>", "header": "<new column>", "after_column": "<optional existing column>" }\n'
+    '- { "op": "add_tab", "name": "<new tab name>", "headers": ["col1","col2",...] }\n'
+    '- { "op": "find_images", "tab": "<tab>", "max_rows": <int default 20>, "only_empty": true }\n'
+    '- { "op": "research_row", "tab": "<tab>", "row_index": <int>, "extra_query": "<optional>" }\n'
+    "\nSchema:\n"
+    '{ "summary": "<1-2 sentence plan>", '
+    '"operations": [ <op>, ... ], '
+    '"requires_approval": <bool, true if any cell-level data changes>, '
+    '"notes": "<optional engineering notes>" }\n'
+    "Be conservative — prefer fewer, well-targeted operations. If the request is ambiguous, return "
+    '{ "summary": "...", "operations": [], "needs_clarification": "<your question>" }.'
+)
+
+
+@app.post("/api/architect/plan")
+async def architect_plan(payload: ArchitectIn, user: dict = Depends(current_user)):
+    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+    schema_summary = "\n".join(
+        f"- {t['name']}" for t in sheet.get("tabs", [])
+    )
+    prompt = (
+        f"{ARCHITECT_INSTRUCTION}\n\n"
+        f"Spreadsheet: {sheet.get('title')}\n"
+        f"Available tabs:\n{schema_summary}\n\n"
+        f"User instruction: {payload.instruction}"
+    )
+    chat = _make_chat(f"architect-plan-{user['user_id']}-{uuid.uuid4()}", SYSTEM_BASE)
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+    except Exception as exc:
+        msg = str(exc)
+        if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
+            raise HTTPException(status_code=402, detail="LLM budget exhausted. Top up Universal Key.")
+        raise HTTPException(status_code=502, detail=f"AI error: {msg[:300]}")
+    raw_text = raw if isinstance(raw, str) else str(raw)
+    try:
+        plan = json.loads(_strip_json(raw_text))
+    except Exception:
+        plan = {"summary": raw_text[:300], "operations": [], "raw": raw_text}
+    # Persist plan
+    plan_id = str(uuid.uuid4())
+    await db.architect_plans.insert_one(
+        {
+            "id": plan_id,
+            "user_id": user["user_id"],
+            "instruction": payload.instruction,
+            "plan": plan,
+            "status": "draft",
+            "created_at": iso(now_utc()),
+        }
+    )
+    return {"plan_id": plan_id, **plan}
+
+
+class ArchitectExecuteIn(BaseModel):
+    plan_id: str
+
+
+@app.post("/api/architect/execute")
+async def architect_execute(payload: ArchitectExecuteIn, user: dict = Depends(current_user)):
+    record = await db.architect_plans.find_one({"id": payload.plan_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not record:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    if record.get("status") == "executed":
+        raise HTTPException(status_code=400, detail="Plan already executed")
+
+    results = []
+    for op in record["plan"].get("operations", []):
+        try:
+            kind = op.get("op")
+            if kind == "add_column":
+                r = await add_column(
+                    AddColumnIn(tab=op["tab"], header=op["header"], after_column=op.get("after_column")),
+                    user,
+                )
+                results.append({"op": kind, "ok": True, "result": r})
+            elif kind == "add_tab":
+                r = await add_tab(
+                    AddTabIn(name=op["name"], headers=op.get("headers", [])),
+                    user,
+                )
+                results.append({"op": kind, "ok": True, "result": r})
+            elif kind == "find_images":
+                r = await agent_find_images(
+                    FindImagesIn(
+                        tab=op["tab"],
+                        image_column=op.get("image_column"),
+                        max_rows=int(op.get("max_rows", 20)),
+                        only_empty=bool(op.get("only_empty", True)),
+                    ),
+                    user,
+                )
+                results.append({"op": kind, "ok": True, "result": r})
+            elif kind == "research_row":
+                r = await research_specific_row(
+                    ResearchPartRequest(
+                        tab_name=op["tab"],
+                        row_index=int(op["row_index"]),
+                        extra_query=op.get("extra_query"),
+                        specific_urls=op.get("specific_urls", []),
+                    ),
+                    user,
+                )
+                results.append({"op": kind, "ok": True, "result": r})
+            else:
+                results.append({"op": kind, "ok": False, "error": f"Unknown op {kind}"})
+        except HTTPException as e:
+            results.append({"op": op.get("op"), "ok": False, "error": e.detail})
+        except Exception as exc:
+            results.append({"op": op.get("op"), "ok": False, "error": str(exc)[:300]})
+
+    await db.architect_plans.update_one(
+        {"id": payload.plan_id},
+        {"$set": {"status": "executed", "results": results, "executed_at": iso(now_utc())}},
+    )
+    return {"plan_id": payload.plan_id, "results": results}
+
+
 # ---- CORS ----
 app.add_middleware(
     CORSMiddleware,
