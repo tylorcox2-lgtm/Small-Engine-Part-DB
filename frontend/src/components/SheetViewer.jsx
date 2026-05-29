@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon } from "@phosphor-icons/react";
+import DynoChart from "@/components/DynoChart";
 
 const IMAGE_COL_RE = /(image|photo|picture|img|pic)\b/i;
 const URL_RE = /^https?:\/\//i;
@@ -9,26 +10,48 @@ function isImageColumn(name) {
   return name && IMAGE_COL_RE.test(name);
 }
 
-function ImageCell({ url, onOpen }) {
-  if (!url || !URL_RE.test(url)) {
-    return <span className="text-zinc-700 text-xs">—</span>;
-  }
+function ImageCell({ url, onOpen, onDrop, uploading }) {
+  const [dragging, setDragging] = useState(false);
+  const valid = url && URL_RE.test(url);
   return (
-    <button
-      onClick={() => onOpen(url)}
-      className="block border border-zinc-800 hover:border-blue-500 transition-colors rounded-sm overflow-hidden bg-zinc-900"
+    <div
+      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) onDrop?.(file);
+      }}
+      className={`relative border rounded-sm overflow-hidden transition-colors ${
+        dragging ? "border-emerald-500 bg-emerald-950/30" : valid ? "border-zinc-800" : "border-dashed border-zinc-800"
+      }`}
+      style={{ width: 56, height: 56 }}
     >
-      <img
-        src={url}
-        alt="part"
-        className="h-14 w-14 object-cover"
-        loading="lazy"
-        onError={(e) => {
-          e.target.style.display = "none";
-          e.target.parentNode.innerHTML = `<span class='mono text-[10px] text-zinc-500 px-2 block'>broken img</span>`;
-        }}
-      />
-    </button>
+      {valid ? (
+        <button onClick={() => onOpen(url)} className="block w-full h-full">
+          <img
+            src={url}
+            alt="part"
+            className="h-full w-full object-cover"
+            loading="lazy"
+            onError={(e) => {
+              e.target.style.display = "none";
+              e.target.parentNode.innerHTML = `<span class='mono text-[9px] text-zinc-500 flex items-center justify-center w-full h-full'>broken</span>`;
+            }}
+          />
+        </button>
+      ) : (
+        <div className="flex items-center justify-center w-full h-full text-zinc-700">
+          <span className="text-[10px] mono">drop img</span>
+        </div>
+      )}
+      {uploading && (
+        <div className="absolute inset-0 bg-black/70 flex items-center justify-center">
+          <span className="ticker mono text-[9px] text-blue-300">UP</span>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -217,7 +240,9 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
           <span className="ticker mono">FETCHING SHEET…</span>
         </div>
       ) : !data ? null : (
-        <div className="flex-1 overflow-auto">
+        <>
+          <DynoChart headers={data.headers} rows={data.rows} />
+          <div className="flex-1 overflow-auto">
           <table className="w-full text-sm border-collapse">
             <thead className="sticky top-0 bg-zinc-950 z-10">
               <tr>
@@ -298,7 +323,31 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                               </button>
                             </div>
                           ) : isImageColumn(data.headers[j]) ? (
-                            <ImageCell url={cell} onOpen={setImagePreview} />
+                            <ImageCell
+                              url={cell}
+                              onOpen={setImagePreview}
+                              uploading={uploadingCell === `${i}-${j}`}
+                              onDrop={async (file) => {
+                                try {
+                                  setUploadingCell(`${i}-${j}`);
+                                  const up = await api.uploadImage(file);
+                                  await api.createApproval({
+                                    tab_name: tabName,
+                                    row_index: i + 1,
+                                    operation: "update",
+                                    cell_updates: { [data.headers[j]]: up.url },
+                                    rationale: `Uploaded photo (${file.name}, ${(up.size / 1024).toFixed(0)} KB)`,
+                                    source: "user-upload",
+                                    confidence: "OEM Verified",
+                                  });
+                                  onCreateApproval?.();
+                                } catch (e) {
+                                  alert(e?.response?.data?.detail || "Upload failed");
+                                } finally {
+                                  setUploadingCell(null);
+                                }
+                              }}
+                            />
                           ) : (
                             <div className="flex items-center justify-between group">
                               <span className="truncate text-xs whitespace-pre-wrap break-words">
@@ -333,6 +382,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             <div className="text-center py-12 text-zinc-600 mono text-sm">no rows match filter</div>
           )}
         </div>
+        </>
       )}
 
       {/* Pagination */}

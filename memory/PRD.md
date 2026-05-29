@@ -1,50 +1,49 @@
 # Engine DB Agent — PRD
 
 ## Original Problem Statement
-An advanced AI engine database management and engineering research agent connected to an existing Google Sheets database of small single-cylinder engine parts (79cc–420cc) — mini bikes, go-karts, drag, oval, racing. The agent analyzes, validates, corrects, expands, organizes, and maintains the database while preserving verified data.
+AI engine database management & engineering research agent connected to a Google Sheets database of small single-cylinder engine parts (79cc–420cc). Goal: analyze, validate, correct, expand, organize the data while preserving verified info.
 
-User-supplied Google Sheet (master):
-- ID: `1Yy3Sblxt0tOSUo_8f3i7hunRjY0I4ruoWlyCDSFovY0`
-- 22 tabs
+Sheet: `1Yy3Sblxt0tOSUo_8f3i7hunRjY0I4ruoWlyCDSFovY0` · 22 tabs.
+
+## Tech Stack
+- Backend: FastAPI + Motor (Mongo) + Google Sheets API + `emergentintegrations` (Claude Sonnet 4.5) + APScheduler
+- Frontend: React 19 + Tailwind + Phosphor Icons + Recharts
+- Auth: Google OAuth 2.0 + PKCE (Sheets scope)
 
 ## Implemented (current state)
-- Landing page with Google OAuth sign-in (Sheets read+write, PKCE-compliant)
+- Landing + Google OAuth (PKCE) + auto-iframe escape
+- Connect sheet step
 - Dashboard with sidebar (22 tabs, searchable)
-- **Sheet viewer**: paginated, filterable rows, double-click cell editing → approval queue
-  - **Auto-image rendering** — any column whose name contains image/photo/picture/img renders thumbnails with click-to-enlarge lightbox
-  - "Find images" header button — scans rows, finds product images on trusted sources, stages updates
-  - Per-row 🪄 Deep Research with paste-in URLs
-- AI Audit panel (per-tab issue detection, one-click stage-fix)
-- **Chat Assistant** with two modes:
-  - **Ask mode** — engineering Q&A with current-tab context
-  - **Architect mode** — natural-language commands → planned operations → approve & execute
-- **Build Lab with dropdowns** sourced from the actual sheet tabs
+- **Sheet Viewer**:
+  - Paginated, filterable, sortable
+  - Double-click cell editing → approval queue
+  - Auto-image rendering for image columns
+  - Click-to-enlarge lightbox
+  - **Drag-drop photo upload onto image cells** → uploaded to local bucket → stages approval
+  - "Find images" button per tab (bulk image scrape)
+  - Per-row 🪄 Deep Research modal
+- **Dyno Chart auto-render** — tabs with RPM + HP/Torque columns auto-show a Recharts curve with peak markers
+- **AI Audit panel** with single-tab + **BULK audit-all-tabs** runs
+- **Chat Assistant** (Ask + Architect modes)
+- **Build Lab** with full coverage of 15 sheet-tab slots + 4 preset slots:
+  - block · crankshaft · rod · piston · camshaft · head · valves · rockers · valve_springs · pushrods · ignition · flywheel · clutch · torque_converter · stage_kit · carburetor · exhaust · fuel · use_case · notes
 - **Autonomous Curator Agent** (APScheduler) with target tabs, web-research toggle, run history
-- **Trusted Sources system** with 4 tiers (OEM / Manufacturer / Vendor / Community), tier maps to confidence stamp, includes seed-defaults button
-- **Schema mutation endpoints**: `/api/sheets/add_column`, `/api/sheets/add_tab` (insert anywhere or append)
-- **Image scraping**: extracts OG image, Twitter card, JSON-LD product image, and best `<img>` from any product page, with filtering (logos/icons skipped)
-- **Architect endpoints**: `/api/architect/plan` (NL → JSON ops plan), `/api/architect/execute` (runs all ops)
-- Approval Queue with pending/applied/rejected
-- Graceful 402 error on LLM budget exhaustion
-
-## Architect operations supported
-- `add_column { tab, header, after_column? }`
-- `add_tab { name, headers }`
-- `find_images { tab, image_column?, max_rows, only_empty }`
-- `research_row { tab, row_index, extra_query?, specific_urls? }`
+- **Trusted Sources** (OEM/MFR/Vendor/Community tiers, seed defaults included)
+- **Architect endpoints** for natural-language schema mutation
+- **Image scraping** from product pages (OG/Twitter/JSON-LD/img heuristics)
+- **File uploads** (8 MB cap, jpeg/png/webp/gif), served via `/api/uploads/files/...`
+- Approval queue, graceful 402 on LLM budget exhaustion
 
 ## Backlog (next sessions)
-- P0: Dyno log Recharts visualization
-- P0: Cross-tab compatibility-matrix auto-generator
-- P1: Bulk audit across all 22 tabs in one run
-- P1: Cam categorization tags (torque/street/race/drag/oval)
-- P1: File upload (drop a photo onto image cell → store + autopopulate URL)
+- P0: Anthropic SDK migration (for home-server deploy without Emergent key)
+- P1: Inline source citations on every cell
+- P1: Cam categorization tags (torque/street/race/drag/oval) bulk pass
+- P1: Source-list import/export
 - P2: Stripe/team multi-user
-- P2: Source-list import/export
+- P2: Compatibility matrix auto-generator
 - P2: Apps Script self-host bridge
-- P2: Anthropic SDK migration (for home-server deployment)
 
 ## Setup Notes
-- `EMERGENT_LLM_KEY` set in backend .env (Universal key)
 - Google Cloud OAuth client configured for `https://dyno-parts-lab.preview.emergentagent.com`
-- OAuth in "Testing" mode; add Test Users in Google Cloud Console
+- OAuth in "Testing" mode → add Test Users in Google Cloud Console
+- App name in OAuth consent screen must NOT contain "Emergent", "Google", etc.

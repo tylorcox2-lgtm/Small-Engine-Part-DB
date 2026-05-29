@@ -41,6 +41,13 @@ export const api = {
   agentRuns: (limit = 20) => client.get("/agent/runs", { params: { limit } }).then((r) => r.data),
   agentResearchRow: (payload) => client.post("/agent/research_row", payload).then((r) => r.data),
 
+  uploadImage: (file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return client.post("/uploads/image", form, { headers: { "Content-Type": "multipart/form-data" } }).then((r) => r.data);
+  },
+  auditAll: (payload) => client.post("/ai/audit_all", payload, { timeout: 300000 }).then((r) => r.data),
+
   listSources: () => client.get("/sources").then((r) => r.data),
   addSource: (payload) => client.post("/sources", payload).then((r) => r.data),
   updateSource: (id, payload) => client.patch(`/sources/${id}`, payload).then((r) => r.data),

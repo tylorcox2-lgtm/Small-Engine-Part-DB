@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { Brain, ShieldWarning, ListChecks, Sparkle, ArrowsClockwise } from "@phosphor-icons/react";
+import { Brain, ShieldWarning, ListChecks, Sparkle, ArrowsClockwise, Stack } from "@phosphor-icons/react";
 
 const SEV = {
   high: { label: "HIGH", cls: "border-red-500/60 text-red-300 bg-red-950/30" },
@@ -19,6 +19,8 @@ const CONF = {
 
 export default function AuditPanel({ tabName, onApprovalCreated }) {
   const [running, setRunning] = useState(false);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkResult, setBulkResult] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [hasCache, setHasCache] = useState(false);
@@ -101,6 +103,48 @@ export default function AuditPanel({ tabName, onApprovalCreated }) {
 
       {error && (
         <div className="m-6 border border-red-900 bg-red-950/40 text-red-300 px-3 py-2 rounded-sm text-sm">{error}</div>
+      )}
+
+      {bulkResult && (
+        <div className="m-6 border border-purple-900/50 bg-purple-950/20 rounded-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-purple-900/40 flex items-center gap-3">
+            <Stack size={16} weight="fill" className="text-purple-300" />
+            <div>
+              <div className="data-label text-purple-300">BULK AUDIT RESULTS</div>
+              <div className="text-sm mono mt-0.5">
+                {bulkResult.tabs_audited} tabs · <span className="text-red-300">{bulkResult.total_high} high</span> · <span className="text-yellow-300">{bulkResult.total_medium} med</span> · <span className="text-zinc-400">{bulkResult.total_low} low</span>
+              </div>
+            </div>
+            <div className="flex-1" />
+            <button onClick={() => setBulkResult(null)} className="text-zinc-500 hover:text-white text-xs mono">close ×</button>
+          </div>
+          <div className="max-h-72 overflow-y-auto">
+            <table className="w-full text-xs mono">
+              <thead className="bg-zinc-950 sticky top-0">
+                <tr>
+                  <th className="text-left px-3 py-2 data-label text-zinc-500">TAB</th>
+                  <th className="text-right px-3 py-2 data-label text-zinc-500">HIGH</th>
+                  <th className="text-right px-3 py-2 data-label text-zinc-500">MED</th>
+                  <th className="text-right px-3 py-2 data-label text-zinc-500">LOW</th>
+                  <th className="text-left px-3 py-2 data-label text-zinc-500">SUMMARY</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bulkResult.by_tab.map((t) => (
+                  <tr key={t.tab} className="border-t border-zinc-900 hover:bg-zinc-900/40">
+                    <td className="px-3 py-1.5 text-zinc-200">{t.tab}</td>
+                    <td className="px-3 py-1.5 text-right text-red-300">{t.high ?? 0}</td>
+                    <td className="px-3 py-1.5 text-right text-yellow-300">{t.medium ?? 0}</td>
+                    <td className="px-3 py-1.5 text-right text-zinc-400">{t.low ?? 0}</td>
+                    <td className="px-3 py-1.5 text-zinc-300 max-w-md truncate">
+                      {t.error ? <span className="text-red-300">err: {t.error}</span> : t.summary || (t.skipped ? "(skipped)" : "")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
 
       {!result && !running && (

@@ -9,9 +9,17 @@ const SLOTS = [
   ["piston", "Piston", "04_Pistons"],
   ["camshaft", "Camshaft", "05_Camshafts"],
   ["head", "Cylinder head", "06_Heads"],
+  ["valves", "Valves", "07_Valves"],
+  ["rockers", "Rockers", "08_Rockers"],
+  ["valve_springs", "Valve springs", "09_Valve Springs"],
+  ["pushrods", "Pushrods", "10_Pushrods"],
+  ["ignition", "Ignition", "11_Ignition Coils"],
+  ["flywheel", "Flywheel", "12_Flywheels"],
+  ["clutch", "Clutch", "13_Clutches"],
+  ["torque_converter", "Torque converter", "14_Torque Converters"],
+  ["stage_kit", "Stage kit", "15_Stage Kit"],
   ["carburetor", "Carburetor", "preset"],
   ["exhaust", "Exhaust", "preset"],
-  ["ignition", "Ignition", "11_Ignition Coils"],
   ["fuel", "Fuel", "preset"],
   ["use_case", "Use case", "preset"],
 ];
@@ -75,8 +83,10 @@ export default function BuildConfigurator() {
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6 p-6 max-w-[1400px] mx-auto">
-        <div className="border border-zinc-800 bg-zinc-950 p-5 rounded-sm space-y-4">
-          <div className="data-label text-zinc-500">BUILD SPEC · PICK FROM YOUR SHEET</div>
+        <div className="border border-zinc-800 bg-zinc-950 p-5 rounded-sm space-y-4 max-h-[calc(100vh-180px)] overflow-y-auto">
+          <div className="data-label text-zinc-500 sticky top-0 bg-zinc-950 -mt-1 pt-1 pb-2 z-10 border-b border-zinc-800">
+            BUILD SPEC · PICK FROM YOUR SHEET
+          </div>
 
           {SLOTS.map(([key, label, sourceTab]) => {
             const slot = slots?.[key];

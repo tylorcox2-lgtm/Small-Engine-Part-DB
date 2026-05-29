@@ -170,6 +170,14 @@ class BuildSpec(BaseModel):
     piston: Optional[str] = None
     camshaft: Optional[str] = None
     head: Optional[str] = None
+    valves: Optional[str] = None
+    rockers: Optional[str] = None
+    valve_springs: Optional[str] = None
+    pushrods: Optional[str] = None
+    flywheel: Optional[str] = None
+    clutch: Optional[str] = None
+    torque_converter: Optional[str] = None
+    stage_kit: Optional[str] = None
     carburetor: Optional[str] = None
     exhaust: Optional[str] = None
     ignition: Optional[str] = None
@@ -792,7 +800,12 @@ async def ai_audit(payload: AuditRequest, user: dict = Depends(current_user)):
 
 # ---- Build configurator ----
 BUILD_INSTRUCTION = (
-    "Estimate this small single-cylinder engine build's performance. Output STRICT JSON, no prose:"
+    "Estimate this small single-cylinder engine build's performance. Consider the FULL valvetrain "
+    "(rockers, valve springs, pushrods, valve weight), driveline (flywheel, clutch, torque converter), "
+    "and any stage kits. If the chosen camshaft profile or RPM target needs heavier valve springs, "
+    "stronger rockers, lighter flywheels, or different clutch engagement, call it out explicitly in "
+    "recommended_changes — and if the user supplied those parts already, verify they're appropriate. "
+    "Output STRICT JSON, no prose:"
     '\n{ "estimated_hp": "<x-y hp>", "estimated_torque": "<x-y ft-lb>", '
     '"rpm_range": "<idle - redline>", "reliability": "<low|medium|high|race-only>", '
     '"heat_profile": "<short>", "notes": "<engineering reasoning, 2-4 sentences>", '
@@ -1096,7 +1109,15 @@ BUILD_SLOT_TABS = {
     "piston": ["piston"],
     "camshaft": ["cam"],
     "head": ["head"],
+    "valves": ["valve"],
+    "rockers": ["rocker"],
+    "valve_springs": ["spring"],
+    "pushrods": ["pushrod"],
     "ignition": ["ignition", "coil"],
+    "flywheel": ["flywheel"],
+    "clutch": ["clutch"],
+    "torque_converter": ["torque", "converter"],
+    "stage_kit": ["stage"],
 }
 BUILD_SLOT_PRESETS = {
     "carburetor": [
@@ -2373,6 +2394,118 @@ async def architect_execute(payload: ArchitectExecuteIn, user: dict = Depends(cu
         {"$set": {"status": "executed", "results": results, "executed_at": iso(now_utc())}},
     )
     return {"plan_id": payload.plan_id, "results": results}
+
+
+# ---- File uploads (Photo Drop Zone) ----
+from fastapi import File, UploadFile  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+import aiofiles  # noqa: E402
+
+UPLOAD_DIR = ROOT_DIR / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+@app.post("/api/uploads/image")
+async def upload_image(file: UploadFile = File(...), user: dict = Depends(current_user)):
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unsupported type {file.content_type}")
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="File exceeds 8MB limit")
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "bin"
+    if ext not in ("jpg", "jpeg", "png", "webp", "gif"):
+        ext = file.content_type.split("/")[-1].replace("jpeg", "jpg")
+    file_id = f"{uuid.uuid4()}.{ext}"
+    user_dir = UPLOAD_DIR / user["user_id"]
+    user_dir.mkdir(exist_ok=True)
+    target = user_dir / file_id
+    async with aiofiles.open(target, "wb") as f:
+        await f.write(content)
+    public_url = f"{FRONTEND_URL}/api/uploads/files/{user['user_id']}/{file_id}"
+    await db.uploads.insert_one(
+        {
+            "user_id": user["user_id"],
+            "file_id": file_id,
+            "filename": file.filename,
+            "content_type": file.content_type,
+            "size": len(content),
+            "url": public_url,
+            "created_at": iso(now_utc()),
+        }
+    )
+    return {"url": public_url, "file_id": file_id, "size": len(content)}
+
+
+@app.get("/api/uploads/files/{user_dir}/{file_id}")
+async def serve_upload(user_dir: str, file_id: str):
+    path = UPLOAD_DIR / user_dir / file_id
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(path)
+
+
+# ---- Bulk audit (all tabs sequentially) ----
+class BulkAuditIn(BaseModel):
+    tabs: Optional[list[str]] = None  # None = all tabs
+    max_rows_per_tab: int = 50
+
+
+@app.post("/api/ai/audit_all")
+async def ai_audit_all(payload: BulkAuditIn, user: dict = Depends(current_user)):
+    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not sheet:
+        raise HTTPException(status_code=400, detail="No sheet connected")
+    target_tabs = payload.tabs or [t["name"] for t in sheet.get("tabs", [])]
+    summary_by_tab: list[dict[str, Any]] = []
+    creds = await get_user_creds(user)
+    svc = _sheets_service(creds)
+    for tab in target_tabs:
+        try:
+            # Refresh cache
+            values_resp = await asyncio.to_thread(
+                lambda t=tab: svc.spreadsheets()
+                .values()
+                .get(spreadsheetId=sheet["spreadsheet_id"], range=f"'{t}'")
+                .execute()
+            )
+            values = values_resp.get("values", [])
+            headers = values[0] if values else []
+            rows = values[1:] if len(values) > 1 else []
+            await db.sheet_cache.update_one(
+                {"user_id": user["user_id"], "tab": tab},
+                {"$set": {"headers": headers, "rows": rows, "cached_at": iso(now_utc())}},
+                upsert=True,
+            )
+            if not headers or not rows:
+                summary_by_tab.append({"tab": tab, "skipped": True, "reason": "empty"})
+                continue
+            # Run audit
+            res = await ai_audit(
+                AuditRequest(tab_name=tab, max_rows=payload.max_rows_per_tab), user
+            )
+            summary_by_tab.append(
+                {
+                    "tab": tab,
+                    "stats": res.stats,
+                    "summary": res.summary,
+                    "high": res.stats.get("high", 0),
+                    "medium": res.stats.get("medium", 0),
+                    "low": res.stats.get("low", 0),
+                }
+            )
+        except HTTPException as exc:
+            summary_by_tab.append({"tab": tab, "error": str(exc.detail)[:200]})
+        except Exception as exc:
+            summary_by_tab.append({"tab": tab, "error": str(exc)[:200]})
+    return {
+        "tabs_audited": len([s for s in summary_by_tab if "stats" in s]),
+        "total_high": sum(s.get("high", 0) for s in summary_by_tab),
+        "total_medium": sum(s.get("medium", 0) for s in summary_by_tab),
+        "total_low": sum(s.get("low", 0) for s in summary_by_tab),
+        "by_tab": summary_by_tab,
+    }
 
 
 # ---- CORS ----
