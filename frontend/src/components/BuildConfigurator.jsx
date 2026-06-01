@@ -145,6 +145,7 @@ export default function BuildConfigurator() {
           )}
           {result && (
             <>
+              <SaveBuildBar spec={spec} notes={notes} result={result} />
               <div className="grid grid-cols-2 gap-3">
                 <Stat label="HP" value={result.estimated_hp} />
                 <Stat label="TORQUE" value={result.estimated_torque} />
@@ -265,6 +266,56 @@ function Stat({ label, value, pillCls }) {
     <div className="border border-zinc-800 bg-zinc-950 p-4 rounded-sm">
       <div className="data-label text-zinc-500">{label}</div>
       <div className={`mt-1 text-2xl font-bold mono ${pillCls || "text-white"}`}>{value || "—"}</div>
+    </div>
+  );
+}
+
+function SaveBuildBar({ spec, notes, result }) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [makePublic, setMakePublic] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(null);
+
+  const save = async () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      const cleanedSpec = Object.fromEntries(Object.entries(spec).filter(([, v]) => v && v.trim()));
+      if (notes?.trim()) cleanedSpec.notes = notes.trim();
+      const r = await api.saveBuild({ name: name.trim(), spec: cleanedSpec, estimate: result });
+      if (makePublic || description) {
+        await api.patchBuild(r.id, { public: makePublic, description: description.trim() || null });
+      }
+      setSaved(r.id);
+      setTimeout(() => setSaved(null), 4000);
+      setName(""); setDescription("");
+    } catch (e) {
+      alert(e?.response?.data?.detail || "Save failed");
+    } finally { setSaving(false); }
+  };
+
+  if (saved) return (
+    <div className="border border-emerald-700 bg-emerald-950/30 text-emerald-200 px-4 py-3 rounded-sm text-sm" data-testid="build-saved-banner">
+      ✓ Saved! {makePublic ? "Published to community. " : ""}<span className="mono text-xs">id: {saved}</span>
+    </div>
+  );
+
+  return (
+    <div className="border border-zinc-800 bg-zinc-950 p-4 rounded-sm space-y-2">
+      <div className="data-label text-zinc-500">SAVE THIS BUILD</div>
+      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="build name (e.g. 'Race-spec 212 oval kart')"
+        data-testid="build-name-input" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+      <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="describe the build (optional)" rows={2}
+        data-testid="build-description-input" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm outline-none rounded-sm resize-none" />
+      <label className="flex items-center gap-2 text-xs text-zinc-300">
+        <input type="checkbox" checked={makePublic} onChange={(e) => setMakePublic(e.target.checked)} className="accent-blue-500" data-testid="build-public-checkbox" />
+        Publish to community
+      </label>
+      <button onClick={save} disabled={saving || !name.trim()} data-testid="save-build-btn"
+        className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white py-2 rounded-sm text-sm font-medium">
+        {saving ? <span className="ticker mono">SAVING…</span> : (makePublic ? "Save & Publish" : "Save privately")}
+      </button>
     </div>
   );
 }

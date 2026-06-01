@@ -3195,6 +3195,207 @@ async def delete_user_build(bid: str, user: dict = Depends(current_user)):
     return {"ok": True}
 
 
+# ---- Throttle Link: Social Profiles, Public Builds, Browse, Follow ----
+class ProfileIn(BaseModel):
+    display_name: Optional[str] = None
+    bio: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = None
+    avatar_url: Optional[str] = None
+    engine_types: list[str] = []
+    vehicles: list[str] = []  # e.g. ["mini bike", "go-kart"]
+    skill_level: Optional[str] = None  # beginner | intermediate | advanced | pro
+    riding_styles: list[str] = []  # drag, oval, trail, street, kart
+    social_links: dict = {}  # {youtube: "...", instagram: "...", facebook: "..."}
+
+
+@app.get("/api/profile/me")
+async def profile_me(user: dict = Depends(current_user)):
+    p = await db.profiles.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
+    return {
+        **p,
+        "user_id": user["user_id"],
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "picture": user.get("picture"),
+        "role": user.get("role", "viewer"),
+    }
+
+
+@app.put("/api/profile/me")
+async def profile_update(payload: ProfileIn, user: dict = Depends(current_user)):
+    doc = payload.model_dump(exclude_none=False)
+    doc["user_id"] = user["user_id"]
+    doc["updated_at"] = iso(now_utc())
+    await db.profiles.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": doc, "$setOnInsert": {"created_at": iso(now_utc())}},
+        upsert=True,
+    )
+    if payload.display_name:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"name": payload.display_name}})
+    return {"ok": True}
+
+
+@app.get("/api/profile/{uid}")
+async def profile_public(uid: str, user: dict = Depends(current_user)):
+    p = await db.profiles.find_one({"user_id": uid}, {"_id": 0}) or {}
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0, "token": 0, "verification_token": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    followers = await db.follows.count_documents({"following_id": uid})
+    following = await db.follows.count_documents({"follower_id": uid})
+    is_following = await db.follows.find_one(
+        {"follower_id": user["user_id"], "following_id": uid}
+    ) is not None
+    builds_count = await db.user_builds.count_documents({"user_id": uid, "public": True})
+    return {
+        "user_id": uid,
+        "email_visible": False,  # never expose other users' email
+        "name": u.get("name"),
+        "display_name": p.get("display_name") or u.get("name"),
+        "avatar_url": p.get("avatar_url") or u.get("picture"),
+        "bio": p.get("bio"),
+        "city": p.get("city"),
+        "state": p.get("state"),
+        "country": p.get("country"),
+        "engine_types": p.get("engine_types", []),
+        "vehicles": p.get("vehicles", []),
+        "skill_level": p.get("skill_level"),
+        "riding_styles": p.get("riding_styles", []),
+        "social_links": p.get("social_links", {}),
+        "role": u.get("role"),
+        "followers_count": followers,
+        "following_count": following,
+        "is_following": is_following,
+        "public_builds_count": builds_count,
+        "joined_at": u.get("created_at"),
+    }
+
+
+@app.get("/api/profile/browse")
+async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
+    docs = (
+        await db.profiles.find({}, {"_id": 0})
+        .sort("updated_at", -1)
+        .to_list(limit)
+    )
+    out = []
+    for p in docs:
+        u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "name": 1, "picture": 1, "role": 1})
+        if not u:
+            continue
+        followers = await db.follows.count_documents({"following_id": p["user_id"]})
+        out.append({
+            "user_id": p["user_id"],
+            "display_name": p.get("display_name") or u.get("name"),
+            "avatar_url": p.get("avatar_url") or u.get("picture"),
+            "bio": p.get("bio"),
+            "city": p.get("city"),
+            "skill_level": p.get("skill_level"),
+            "engine_types": p.get("engine_types", [])[:3],
+            "vehicles": p.get("vehicles", []),
+            "followers_count": followers,
+        })
+    return {"items": out}
+
+
+@app.post("/api/follow/{uid}")
+async def follow_user(uid: str, user: dict = Depends(current_user)):
+    if uid == user["user_id"]:
+        raise HTTPException(status_code=400, detail="Cannot follow yourself")
+    target = await db.users.find_one({"user_id": uid})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    await db.follows.update_one(
+        {"follower_id": user["user_id"], "following_id": uid},
+        {"$set": {"follower_id": user["user_id"], "following_id": uid, "created_at": iso(now_utc())}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+@app.delete("/api/follow/{uid}")
+async def unfollow_user(uid: str, user: dict = Depends(current_user)):
+    await db.follows.delete_one({"follower_id": user["user_id"], "following_id": uid})
+    return {"ok": True}
+
+
+# Public builds — extend the existing user_builds with public/photos/slug
+class PublishBuildIn(BaseModel):
+    public: Optional[bool] = None
+    photos: Optional[list[str]] = None
+    description: Optional[str] = None
+    title: Optional[str] = None
+
+
+@app.patch("/api/user_builds/{bid}")
+async def patch_user_build(bid: str, payload: PublishBuildIn, user: dict = Depends(current_user)):
+    set_fields = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
+    if "title" in set_fields:
+        set_fields["name"] = set_fields.pop("title")
+    res = await db.user_builds.update_one(
+        {"id": bid, "user_id": user["user_id"]},
+        {"$set": set_fields},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True}
+
+
+@app.get("/api/builds/public")
+async def builds_public(limit: int = 30, user: dict = Depends(current_user)):
+    docs = (
+        await db.user_builds.find({"public": True}, {"_id": 0})
+        .sort("created_at", -1)
+        .to_list(limit)
+    )
+    # enrich with author profile
+    out = []
+    for b in docs:
+        u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "picture": 1})
+        p = await db.profiles.find_one({"user_id": b["user_id"]}, {"_id": 0, "display_name": 1, "avatar_url": 1})
+        out.append({
+            **b,
+            "author": {
+                "user_id": b["user_id"],
+                "display_name": (p or {}).get("display_name") or (u or {}).get("name") or "anon",
+                "avatar_url": (p or {}).get("avatar_url") or (u or {}).get("picture"),
+            },
+        })
+    return {"items": out}
+
+
+@app.get("/api/builds/{bid}")
+async def build_public_get(bid: str, user: dict = Depends(current_user)):
+    b = await db.user_builds.find_one({"id": bid}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="Build not found")
+    if not b.get("public") and b.get("user_id") != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Build is private")
+    u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "picture": 1})
+    p = await db.profiles.find_one({"user_id": b["user_id"]}, {"_id": 0, "display_name": 1, "avatar_url": 1})
+    return {
+        **b,
+        "is_owner": b.get("user_id") == user["user_id"],
+        "author": {
+            "user_id": b["user_id"],
+            "display_name": (p or {}).get("display_name") or (u or {}).get("name") or "anon",
+            "avatar_url": (p or {}).get("avatar_url") or (u or {}).get("picture"),
+        },
+    }
+
+
+@app.get("/api/users/{uid}/builds")
+async def user_builds_public(uid: str, user: dict = Depends(current_user)):
+    q = {"user_id": uid}
+    if uid != user["user_id"]:
+        q["public"] = True
+    docs = await db.user_builds.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"items": docs}
+
+
 # ---- CORS ----
 app.add_middleware(
     CORSMiddleware,

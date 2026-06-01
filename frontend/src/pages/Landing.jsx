@@ -64,8 +64,8 @@ export default function Landing() {
               <Engine size={20} weight="fill" className="text-white" />
             </div>
             <div>
-              <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>ENGINE.DB</div>
-              <div className="data-label" style={{ fontSize: 9, letterSpacing: "0.25em" }}>ENGINEERING AGENT</div>
+              <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
+              <div className="data-label" style={{ fontSize: 9, letterSpacing: "0.25em" }}>BUILDERS · RIDERS · RACERS</div>
             </div>
           </div>
           <div className="data-label hidden sm:block">v0.2 / CLAUDE SONNET 4.5</div>
@@ -79,11 +79,11 @@ export default function Landing() {
           <div>
             <div className="data-label mb-4 text-blue-400">SINGLE-CYLINDER · 79CC — 420CC</div>
             <h1 className="text-5xl sm:text-6xl lg:text-7xl font-black tracking-[-0.03em] leading-[0.95]">
-              Build, validate &<br />
-              <span className="text-blue-500">measure every spec.</span>
+              Build it.<br />
+              <span className="text-blue-500">Ride it. Connect.</span>
             </h1>
             <p className="mt-6 text-zinc-400 text-lg max-w-xl leading-relaxed">
-              Engineering-grade database for small race engines. Confidence-rated specs, AI-validated builds, autonomous curation.
+              The community platform for minibike, go-kart &amp; small-engine builders. Engineering-grade Build DB, profiles, rides &amp; AI build help — all in one place.
             </p>
             <div className="mt-8 flex items-center gap-3 text-xs">
               <ShieldCheck size={16} className="text-emerald-400" />
@@ -207,7 +207,7 @@ export default function Landing() {
       </section>
 
       <footer className="max-w-[1400px] mx-auto px-6 py-8 text-zinc-600 text-xs flex justify-between items-center mono">
-        <span>ENGINE.DB · ENGINEERING AGENT</span>
+        <span>THROTTLE LINK · BUILDERS · RIDERS · RACERS</span>
         <span>{new Date().getFullYear()} · NOT AFFILIATED WITH MFRS</span>
       </footer>
     </div>

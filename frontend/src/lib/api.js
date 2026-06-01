@@ -33,6 +33,17 @@ export const api = {
   saveBuild: (payload) => client.post("/user_builds", payload).then((r) => r.data),
   listBuilds: () => client.get("/user_builds").then((r) => r.data),
   deleteBuild: (id) => client.delete(`/user_builds/${id}`).then((r) => r.data),
+  patchBuild: (id, payload) => client.patch(`/user_builds/${id}`, payload).then((r) => r.data),
+  publicBuilds: (limit) => client.get("/builds/public", { params: { limit: limit || 30 } }).then((r) => r.data),
+  buildPublic: (id) => client.get(`/builds/${id}`).then((r) => r.data),
+  userBuilds: (uid) => client.get(`/users/${uid}/builds`).then((r) => r.data),
+
+  profileMe: () => client.get("/profile/me").then((r) => r.data),
+  profileUpdate: (payload) => client.put("/profile/me", payload).then((r) => r.data),
+  profilePublic: (uid) => client.get(`/profile/${uid}`).then((r) => r.data),
+  profileBrowse: (limit) => client.get("/profile/browse", { params: { limit: limit || 50 } }).then((r) => r.data),
+  follow: (uid) => client.post(`/follow/${uid}`).then((r) => r.data),
+  unfollow: (uid) => client.delete(`/follow/${uid}`).then((r) => r.data),
 
   connectSheet: (idOrUrl) =>
     client.post("/sheets/connect", { spreadsheet_id_or_url: idOrUrl }).then((r) => r.data),

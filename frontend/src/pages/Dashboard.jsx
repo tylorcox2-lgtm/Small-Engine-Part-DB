@@ -14,12 +14,13 @@ import AdminInbox from "@/components/AdminInbox";
 import SuggestionBox from "@/components/SuggestionBox";
 import RatingPopup from "@/components/RatingPopup";
 import ConnectSheet from "@/components/ConnectSheet";
-import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown } from "@phosphor-icons/react";
-
-const VIEW_ADMIN_ONLY = new Set(["audit", "curator", "approvals", "inbox"]);
+import { ProfileEditor, CommunityBrowse, PublicProfileView } from "@/components/Social";
+import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users } from "@phosphor-icons/react";
 
 const VIEWS_ALL = {
-  data: { label: "Database", icon: Database, viewer: true },
+  data: { label: "Build DB", icon: Database, viewer: true },
+  community: { label: "Community", icon: Users, viewer: true },
+  profile: { label: "My Profile", icon: User, viewer: true },
   heatmap: { label: "Confidence", icon: ShieldCheck, viewer: true },
   compat: { label: "Compatibility", icon: Graph, viewer: true },
   build: { label: "Build Lab", icon: GitFork, viewer: true },
@@ -35,6 +36,7 @@ export default function Dashboard() {
   const [tabs, setTabs] = useState([]);
   const [activeTab, setActiveTab] = useState(null);
   const [view, setView] = useState("data");
+  const [viewingProfile, setViewingProfile] = useState(null);
   const [search, setSearch] = useState("");
   const [loadingTabs, setLoadingTabs] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(false);
@@ -111,8 +113,8 @@ export default function Dashboard() {
             <EngineIcon size={20} weight="fill" className="text-white" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>ENGINE.DB</div>
-            <div className="data-label truncate text-zinc-500" style={{ fontSize: 9 }}>{sheetTitle || "—"}</div>
+            <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
+            <div className="data-label truncate text-zinc-500" style={{ fontSize: 9 }}>{sheetTitle || "Build DB"}</div>
           </div>
         </div>
 
@@ -235,6 +237,12 @@ export default function Dashboard() {
           />
         )}
         {view === "build" && <BuildConfigurator />}
+        {view === "community" && (
+          viewingProfile
+            ? <PublicProfileView uid={viewingProfile} onBack={() => setViewingProfile(null)} />
+            : <CommunityBrowse onOpenProfile={(uid) => setViewingProfile(uid)} />
+        )}
+        {view === "profile" && <ProfileEditor />}
         {view === "curator" && isAdmin && <CuratorAgent tabs={tabs} onApprovalCreated={loadPending} />}
         {view === "heatmap" && <ConfidenceHeatmap />}
         {view === "compat" && <CompatibilityMatrix />}
