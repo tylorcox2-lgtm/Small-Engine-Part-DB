@@ -54,5 +54,5 @@
 ## Setup Notes
 - `ADMIN_EMAIL=tylorcox2@gmail.com` in /app/backend/.env
 - `JWT_SECRET` set (unused yet — sessions remain itsdangerous-signed)
-- Google OAuth client configured for `https://dyno-parts-lab.preview.emergentagent.com`
+- Google OAuth client configured for `https://minibike-social-beta.preview.emergentagent.com`
 - App in OAuth "Testing" mode → add Test Users in Google Cloud Console

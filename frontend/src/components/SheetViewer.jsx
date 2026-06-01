@@ -13,6 +13,7 @@ function isImageColumn(name) {
 
 function ImageCell({ url, onOpen, onDrop, uploading }) {
   const [dragging, setDragging] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const valid = url && URL_RE.test(url);
   return (
     <div
@@ -29,19 +30,18 @@ function ImageCell({ url, onOpen, onDrop, uploading }) {
       }`}
       style={{ width: 56, height: 56 }}
     >
-      {valid ? (
+      {valid && !imgError ? (
         <button onClick={() => onOpen(url)} className="block w-full h-full">
           <img
             src={url}
             alt="part"
             className="h-full w-full object-cover"
             loading="lazy"
-            onError={(e) => {
-              e.target.style.display = "none";
-              e.target.parentNode.innerHTML = `<span class='mono text-[9px] text-zinc-500 flex items-center justify-center w-full h-full'>broken</span>`;
-            }}
+            onError={() => setImgError(true)}
           />
         </button>
+      ) : valid && imgError ? (
+        <span className="mono text-[9px] text-zinc-500 flex items-center justify-center w-full h-full">broken</span>
       ) : (
         <div className="flex items-center justify-center w-full h-full text-zinc-700">
           <span className="text-[10px] mono">drop img</span>

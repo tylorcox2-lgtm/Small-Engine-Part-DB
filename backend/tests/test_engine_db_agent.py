@@ -15,7 +15,7 @@ import pytest
 import requests
 from pymongo import MongoClient
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://dyno-parts-lab.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://minibike-social-beta.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
 # Direct mongo client for state verification
