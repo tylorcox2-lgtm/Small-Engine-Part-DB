@@ -55,6 +55,8 @@ EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 DEFAULT_SHEET_ID = os.environ.get("DEFAULT_SHEET_ID", "")
 CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*").split(",")
 
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "openid",
@@ -101,6 +103,9 @@ class MeOut(BaseModel):
     sheet_id: Optional[str] = None
     sheet_title: Optional[str] = None
     default_sheet_id: Optional[str] = None
+    role: str = "viewer"
+    auth_provider: str = "google"
+    email_verified: bool = True
 
 
 class TabInfo(BaseModel):
@@ -240,7 +245,27 @@ async def current_user(request: Request) -> dict:
     user = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # Normalize role
+    if not user.get("role"):
+        user["role"] = "admin" if (user.get("email", "").lower() == ADMIN_EMAIL) else "viewer"
+        await db.users.update_one({"user_id": uid}, {"$set": {"role": user["role"]}})
     return user
+
+
+async def require_admin(user: dict = Depends(current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    return user
+
+
+async def data_owner_id(user: dict) -> str:
+    """For read endpoints, viewers see the admin's connected data."""
+    if user.get("role") == "admin":
+        return user["user_id"]
+    admin = await db.users.find_one({"email": ADMIN_EMAIL}, {"_id": 0, "user_id": 1})
+    if admin:
+        return admin["user_id"]
+    return user["user_id"]
 
 
 # ---- Google OAuth helpers ----
@@ -358,6 +383,7 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
 
     existing = await db.users.find_one({"email": email})
     user_id = existing["user_id"] if existing else str(uuid.uuid4())
+    role = "admin" if email.lower() == ADMIN_EMAIL else (existing or {}).get("role") or "viewer"
     token_doc = {
         "access_token": creds.token,
         "refresh_token": creds.refresh_token or (existing or {}).get("token", {}).get("refresh_token"),
@@ -373,6 +399,9 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
         "name": info.get("name"),
         "picture": info.get("picture"),
         "token": token_doc,
+        "role": role,
+        "auth_provider": "google",
+        "email_verified": True,
         "updated_at": iso(now_utc()),
     }
     await db.users.update_one(
@@ -414,6 +443,9 @@ async def auth_me(user: dict = Depends(current_user)):
         sheet_id=(sheet or {}).get("spreadsheet_id"),
         sheet_title=(sheet or {}).get("title"),
         default_sheet_id=DEFAULT_SHEET_ID or None,
+        role=user.get("role", "viewer"),
+        auth_provider=user.get("auth_provider", "google"),
+        email_verified=user.get("email_verified", True),
     )
 
 
@@ -434,7 +466,7 @@ class ConnectSheetIn(BaseModel):
 
 
 @app.post("/api/sheets/connect")
-async def connect_sheet(payload: ConnectSheetIn, user: dict = Depends(current_user)):
+async def connect_sheet(payload: ConnectSheetIn, user: dict = Depends(require_admin)):
     sid = extract_sheet_id(payload.spreadsheet_id_or_url)
     if not sid:
         raise HTTPException(status_code=400, detail="Could not parse Sheet ID")
@@ -478,9 +510,19 @@ async def list_tabs(user: dict = Depends(current_user)):
 
 @app.get("/api/sheets/data")
 async def get_tab_data(tab: str = Query(...), user: dict = Depends(current_user)):
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
+    # Viewers: use cached data only (no Google API call) since we have admin's creds, not theirs
+    if user.get("role") != "admin":
+        cache = await db.sheet_cache.find_one({"user_id": owner_id, "tab": tab}, {"_id": 0})
+        if cache:
+            return {"name": tab, "headers": cache["headers"], "rows": cache["rows"], "row_count": len(cache["rows"])}
+        # Otherwise fall through to live read using admin's credentials
+        admin = await db.users.find_one({"user_id": owner_id})
+        if admin:
+            user = admin
     creds = await get_user_creds(user)
     range_ = f"'{tab}'"
     try:
@@ -497,18 +539,14 @@ async def get_tab_data(tab: str = Query(...), user: dict = Depends(current_user)
     values = result.get("values", [])
     headers = values[0] if values else []
     rows = values[1:] if len(values) > 1 else []
-    # Normalize row width
     max_cols = max([len(headers)] + [len(r) for r in rows]) if values else 0
     headers = headers + [""] * (max_cols - len(headers))
     rows = [r + [""] * (max_cols - len(r)) for r in rows]
-
-    # Cache for AI usage
     await db.sheet_cache.update_one(
-        {"user_id": user["user_id"], "tab": tab},
+        {"user_id": owner_id, "tab": tab},
         {"$set": {"headers": headers, "rows": rows, "cached_at": iso(now_utc())}},
         upsert=True,
     )
-
     return {"name": tab, "headers": headers, "rows": rows, "row_count": len(rows)}
 
 
@@ -520,7 +558,7 @@ class WriteCellIn(BaseModel):
 
 
 @app.post("/api/sheets/write_cell")
-async def write_cell(payload: WriteCellIn, user: dict = Depends(current_user)):
+async def write_cell(payload: WriteCellIn, user: dict = Depends(require_admin)):
     sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
@@ -562,7 +600,7 @@ class AppendRowIn(BaseModel):
 
 
 @app.post("/api/sheets/append")
-async def append_row(payload: AppendRowIn, user: dict = Depends(current_user)):
+async def append_row(payload: AppendRowIn, user: dict = Depends(require_admin)):
     sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
@@ -738,7 +776,7 @@ def _strip_json(text: str) -> str:
 
 
 @app.post("/api/ai/audit", response_model=AuditResult)
-async def ai_audit(payload: AuditRequest, user: dict = Depends(current_user)):
+async def ai_audit(payload: AuditRequest, user: dict = Depends(require_admin)):
     cache = await db.sheet_cache.find_one(
         {"user_id": user["user_id"], "tab": payload.tab_name}, {"_id": 0}
     )
@@ -978,7 +1016,7 @@ async def _fetch_url(url: str, max_chars: int = 6000) -> str:
 
 
 @app.post("/api/ai/research", response_model=ResearchResult)
-async def ai_research(payload: ResearchRequest, user: dict = Depends(current_user)):
+async def ai_research(payload: ResearchRequest, user: dict = Depends(require_admin)):
     sources = await _ddg_search(payload.query, max_results=5)
     excerpts = []
     for s in sources[:3]:
@@ -1032,7 +1070,7 @@ async def ai_research(payload: ResearchRequest, user: dict = Depends(current_use
 
 # ---- Approval queue ----
 @app.post("/api/approvals", response_model=ApprovalOut)
-async def create_approval(payload: ApprovalCreate, user: dict = Depends(current_user)):
+async def create_approval(payload: ApprovalCreate, user: dict = Depends(require_admin)):
     aid = str(uuid.uuid4())
     doc = {
         "id": aid,
@@ -1059,7 +1097,7 @@ async def list_approvals(status: Optional[str] = None, user: dict = Depends(curr
 
 
 @app.post("/api/approvals/{approval_id}/approve")
-async def approve_change(approval_id: str, user: dict = Depends(current_user)):
+async def approve_change(approval_id: str, user: dict = Depends(require_admin)):
     doc = await db.approvals.find_one({"id": approval_id, "user_id": user["user_id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Approval not found")
@@ -1123,7 +1161,7 @@ async def approve_change(approval_id: str, user: dict = Depends(current_user)):
 
 
 @app.post("/api/approvals/{approval_id}/reject")
-async def reject_change(approval_id: str, user: dict = Depends(current_user)):
+async def reject_change(approval_id: str, user: dict = Depends(require_admin)):
     res = await db.approvals.update_one(
         {"id": approval_id, "user_id": user["user_id"], "status": "pending"},
         {"$set": {"status": "rejected", "decided_at": iso(now_utc())}},
@@ -1203,7 +1241,8 @@ def _find_tab(tabs: list[dict], keywords: list[str]) -> Optional[str]:
 @app.get("/api/parts/options")
 async def parts_options(user: dict = Depends(current_user)):
     """Return dropdown options for each build-lab slot, sourced from the connected sheet."""
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
 
@@ -1216,28 +1255,32 @@ async def parts_options(user: dict = Depends(current_user)):
             result[slot] = {"source": "preset", "tab": None, "options": []}
             continue
         cache = await db.sheet_cache.find_one(
-            {"user_id": user["user_id"], "tab": tab_name}, {"_id": 0}
+            {"user_id": owner_id, "tab": tab_name}, {"_id": 0}
         )
         if not cache:
             try:
-                creds = await get_user_creds(user)
-                rng = f"'{tab_name}'"
-                values_resp = await asyncio.to_thread(
-                    lambda: _sheets_service(creds)
-                    .spreadsheets()
-                    .values()
-                    .get(spreadsheetId=sheet["spreadsheet_id"], range=rng)
-                    .execute()
-                )
-                values = values_resp.get("values", [])
-                headers = values[0] if values else []
-                rows = values[1:] if len(values) > 1 else []
-                cache = {"headers": headers, "rows": rows}
-                await db.sheet_cache.update_one(
-                    {"user_id": user["user_id"], "tab": tab_name},
-                    {"$set": {**cache, "cached_at": iso(now_utc())}},
-                    upsert=True,
-                )
+                # Viewers can't refresh from Google — only use cache
+                if user.get("role") != "admin":
+                    cache = {"headers": [], "rows": []}
+                else:
+                    creds = await get_user_creds(user)
+                    rng = f"'{tab_name}'"
+                    values_resp = await asyncio.to_thread(
+                        lambda: _sheets_service(creds)
+                        .spreadsheets()
+                        .values()
+                        .get(spreadsheetId=sheet["spreadsheet_id"], range=rng)
+                        .execute()
+                    )
+                    values = values_resp.get("values", [])
+                    headers = values[0] if values else []
+                    rows = values[1:] if len(values) > 1 else []
+                    cache = {"headers": headers, "rows": rows}
+                    await db.sheet_cache.update_one(
+                        {"user_id": owner_id, "tab": tab_name},
+                        {"$set": {**cache, "cached_at": iso(now_utc())}},
+                        upsert=True,
+                    )
             except Exception:
                 cache = {"headers": [], "rows": []}
 
@@ -1634,7 +1677,7 @@ async def agent_status(user: dict = Depends(current_user)):
 
 
 @app.post("/api/agent/settings", response_model=AgentStatus)
-async def update_agent_settings(settings: AgentSettings, user: dict = Depends(current_user)):
+async def update_agent_settings(settings: AgentSettings, user: dict = Depends(require_admin)):
     await db.curator_settings.update_one(
         {"user_id": user["user_id"]},
         {"$set": settings.model_dump()},
@@ -1644,7 +1687,7 @@ async def update_agent_settings(settings: AgentSettings, user: dict = Depends(cu
 
 
 @app.post("/api/agent/run_once")
-async def agent_run_once(user: dict = Depends(current_user)):
+async def agent_run_once(user: dict = Depends(require_admin)):
     return await _curator_run_once(user["user_id"])
 
 
@@ -1719,7 +1762,7 @@ async def list_sources(user: dict = Depends(current_user)):
 
 
 @app.post("/api/sources", response_model=TrustedSourceOut)
-async def add_source(payload: TrustedSourceIn, user: dict = Depends(current_user)):
+async def add_source(payload: TrustedSourceIn, user: dict = Depends(require_admin)):
     domain = (payload.domain or "").strip().lower().replace("https://", "").replace("http://", "").strip("/")
     if not domain:
         raise HTTPException(status_code=400, detail="Domain required")
@@ -1752,7 +1795,7 @@ class TrustedSourceUpdate(BaseModel):
 
 
 @app.patch("/api/sources/{source_id}")
-async def update_source(source_id: str, payload: TrustedSourceUpdate, user: dict = Depends(current_user)):
+async def update_source(source_id: str, payload: TrustedSourceUpdate, user: dict = Depends(require_admin)):
     update = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
     if "tier" in update and update["tier"] not in ("oem", "manufacturer", "vendor", "community"):
         raise HTTPException(status_code=400, detail="Invalid tier")
@@ -1768,7 +1811,7 @@ async def update_source(source_id: str, payload: TrustedSourceUpdate, user: dict
 
 
 @app.delete("/api/sources/{source_id}")
-async def delete_source(source_id: str, user: dict = Depends(current_user)):
+async def delete_source(source_id: str, user: dict = Depends(require_admin)):
     res = await db.trusted_sources.delete_one({"id": source_id, "user_id": user["user_id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Source not found")
@@ -1776,7 +1819,7 @@ async def delete_source(source_id: str, user: dict = Depends(current_user)):
 
 
 @app.post("/api/sources/seed_defaults")
-async def seed_default_sources(user: dict = Depends(current_user)):
+async def seed_default_sources(user: dict = Depends(require_admin)):
     """Insert any built-in trusted sources the user doesn't already have."""
     inserted = 0
     for s in DEFAULT_TRUSTED_SOURCES:
@@ -1810,7 +1853,7 @@ class ResearchPartRequest(BaseModel):
 
 
 @app.post("/api/agent/research_row")
-async def research_specific_row(payload: ResearchPartRequest, user: dict = Depends(current_user)):
+async def research_specific_row(payload: ResearchPartRequest, user: dict = Depends(require_admin)):
     """Deep-research a specific row using trusted sources and any user-supplied URLs.
     Stages 0-N approvals based on findings."""
     user_id = user["user_id"]
@@ -1932,7 +1975,7 @@ class AddColumnIn(BaseModel):
 
 
 @app.post("/api/sheets/add_column")
-async def add_column(payload: AddColumnIn, user: dict = Depends(current_user)):
+async def add_column(payload: AddColumnIn, user: dict = Depends(require_admin)):
     sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
@@ -2026,7 +2069,7 @@ class AddTabIn(BaseModel):
 
 
 @app.post("/api/sheets/add_tab")
-async def add_tab(payload: AddTabIn, user: dict = Depends(current_user)):
+async def add_tab(payload: AddTabIn, user: dict = Depends(require_admin)):
     sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
@@ -2175,7 +2218,7 @@ class FindImagesIn(BaseModel):
 
 
 @app.post("/api/agent/find_images")
-async def agent_find_images(payload: FindImagesIn, user: dict = Depends(current_user)):
+async def agent_find_images(payload: FindImagesIn, user: dict = Depends(require_admin)):
     """For each row in the tab, find a product image from trusted sources and stage update."""
     user_id = user["user_id"]
     sheet = await db.user_sheets.find_one({"user_id": user_id}, {"_id": 0})
@@ -2346,7 +2389,7 @@ ARCHITECT_INSTRUCTION = (
 
 
 @app.post("/api/architect/plan")
-async def architect_plan(payload: ArchitectIn, user: dict = Depends(current_user)):
+async def architect_plan(payload: ArchitectIn, user: dict = Depends(require_admin)):
     sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
@@ -2392,7 +2435,7 @@ class ArchitectExecuteIn(BaseModel):
 
 
 @app.post("/api/architect/execute")
-async def architect_execute(payload: ArchitectExecuteIn, user: dict = Depends(current_user)):
+async def architect_execute(payload: ArchitectExecuteIn, user: dict = Depends(require_admin)):
     record = await db.architect_plans.find_one({"id": payload.plan_id, "user_id": user["user_id"]}, {"_id": 0})
     if not record:
         raise HTTPException(status_code=404, detail="Plan not found")
@@ -2463,7 +2506,7 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
 
 
 @app.post("/api/uploads/image")
-async def upload_image(file: UploadFile = File(...), user: dict = Depends(current_user)):
+async def upload_image(file: UploadFile = File(...), user: dict = Depends(require_admin)):
     if file.content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail=f"Unsupported type {file.content_type}")
     content = await file.read()
@@ -2508,7 +2551,7 @@ class BulkAuditIn(BaseModel):
 
 
 @app.post("/api/ai/audit_all")
-async def ai_audit_all(payload: BulkAuditIn, user: dict = Depends(current_user)):
+async def ai_audit_all(payload: BulkAuditIn, user: dict = Depends(require_admin)):
     sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
@@ -2617,9 +2660,10 @@ async def record_cell_metadata(
 
 @app.get("/api/sheets/cell_metadata")
 async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_user)):
+    owner_id = await data_owner_id(user)
     docs = (
         await db.cell_metadata.find(
-            {"user_id": user["user_id"], "tab": tab},
+            {"user_id": owner_id, "tab": tab},
             {"_id": 0, "user_id": 0},
         ).to_list(20000)
     )
@@ -2628,12 +2672,12 @@ async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_
 
 @app.get("/api/sheets/confidence_heatmap")
 async def confidence_heatmap(user: dict = Depends(current_user)):
-    """Aggregate per-tab-per-column average confidence tier."""
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
     pipeline = [
-        {"$match": {"user_id": user["user_id"]}},
+        {"$match": {"user_id": owner_id}},
         {
             "$group": {
                 "_id": {"tab": "$tab", "column": "$column"},
@@ -2723,7 +2767,7 @@ COMPAT_RELEVANT_TABS = [
 
 
 @app.post("/api/compatibility/build")
-async def build_compatibility_matrix(user: dict = Depends(current_user)):
+async def build_compatibility_matrix(user: dict = Depends(require_admin)):
     """Build pairwise compatibility matrix using Claude. Caches result."""
     user_id = user["user_id"]
     sheet = await db.user_sheets.find_one({"user_id": user_id}, {"_id": 0})
@@ -2805,7 +2849,8 @@ async def build_compatibility_matrix(user: dict = Depends(current_user)):
 
 @app.get("/api/compatibility/matrix")
 async def get_compatibility_matrix(user: dict = Depends(current_user)):
-    doc = await db.compatibility_matrix.find_one({"user_id": user["user_id"]}, {"_id": 0, "user_id": 0})
+    owner_id = await data_owner_id(user)
+    doc = await db.compatibility_matrix.find_one({"user_id": owner_id}, {"_id": 0, "user_id": 0})
     if not doc:
         return {"built": False, "checks": [], "summary": "", "stats": None}
     statuses = [c.get("status", "unknown") for c in doc.get("checks", [])]
@@ -2822,6 +2867,332 @@ async def get_compatibility_matrix(user: dict = Depends(current_user)):
             "unknown": statuses.count("unknown"),
         },
     }
+
+
+# ---- Email + Password Auth ----
+import bcrypt as bcrypt_lib  # noqa: E402
+
+
+def hash_password(password: str) -> str:
+    return bcrypt_lib.hashpw(password.encode("utf-8"), bcrypt_lib.gensalt()).decode("utf-8")
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    try:
+        return bcrypt_lib.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False
+
+
+class RegisterIn(BaseModel):
+    email: str
+    password: str
+    name: Optional[str] = None
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@app.post("/api/auth/register")
+async def auth_register(payload: RegisterIn):
+    email = payload.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Invalid email")
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 chars")
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user_id = str(uuid.uuid4())
+    role = "admin" if email == ADMIN_EMAIL else "viewer"
+    verification_token = secrets.token_urlsafe(32)
+    doc = {
+        "user_id": user_id,
+        "email": email,
+        "name": payload.name or email.split("@")[0],
+        "role": role,
+        "auth_provider": "password",
+        "password_hash": hash_password(payload.password),
+        "email_verified": False,
+        "verification_token": verification_token,
+        "verification_expires": iso(now_utc() + timedelta(days=2)),
+        "created_at": iso(now_utc()),
+    }
+    await db.users.insert_one(doc)
+    verify_link = f"{FRONTEND_URL}/verify?token={verification_token}"
+    logger.info("VERIFY LINK for %s: %s", email, verify_link)
+    # Stash for admin inbox
+    await db.pending_verifications.insert_one(
+        {"email": email, "link": verify_link, "created_at": iso(now_utc()), "consumed": False}
+    )
+    return {
+        "ok": True,
+        "email": email,
+        "needs_verification": True,
+        "verify_link_dev": verify_link,  # remove when email-send is wired
+        "message": "Account created. Check the verification link (currently shown to admin in their inbox).",
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_password_login(payload: LoginIn):
+    email = payload.email.strip().lower()
+    user = await db.users.find_one({"email": email})
+    if not user or not user.get("password_hash"):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    # Brute force protection — simple per-email tracking
+    key = f"login:{email}"
+    attempt = await db.login_attempts.find_one({"key": key})
+    if attempt:
+        last_at = parse_iso(attempt.get("last_at", iso(now_utc() - timedelta(hours=1))))
+        if attempt.get("count", 0) >= 5 and now_utc() - last_at < timedelta(minutes=15):
+            raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
+    if not verify_password(payload.password, user["password_hash"]):
+        await db.login_attempts.update_one(
+            {"key": key},
+            {"$inc": {"count": 1}, "$set": {"last_at": iso(now_utc())}},
+            upsert=True,
+        )
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not user.get("email_verified", False):
+        raise HTTPException(status_code=403, detail="Please verify your email first. Check your inbox.")
+    # Success
+    await db.login_attempts.delete_one({"key": key})
+    session_value = make_session_cookie(user["user_id"])
+    response = JSONResponse({"ok": True, "user_id": user["user_id"], "email": email, "role": user.get("role", "viewer")})
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_value,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=True,
+        path="/",
+    )
+    return response
+
+
+@app.get("/api/auth/verify")
+async def auth_verify_email(token: str = Query(...)):
+    user = await db.users.find_one({"verification_token": token})
+    if not user:
+        return RedirectResponse(f"{FRONTEND_URL}/?verify_error=invalid_or_used")
+    try:
+        exp = parse_iso(user.get("verification_expires", iso(now_utc())))
+        if now_utc() > exp:
+            return RedirectResponse(f"{FRONTEND_URL}/?verify_error=expired")
+    except Exception:
+        pass
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {
+            "$set": {"email_verified": True},
+            "$unset": {"verification_token": "", "verification_expires": ""},
+        },
+    )
+    await db.pending_verifications.update_one(
+        {"email": user["email"]}, {"$set": {"consumed": True}}
+    )
+    return RedirectResponse(f"{FRONTEND_URL}/?verified=1")
+
+
+@app.post("/api/auth/resend_verification")
+async def auth_resend_verification(payload: LoginIn):
+    email = payload.email.strip().lower()
+    user = await db.users.find_one({"email": email})
+    if not user or user.get("email_verified", False):
+        return {"ok": True}
+    token = secrets.token_urlsafe(32)
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {
+            "$set": {
+                "verification_token": token,
+                "verification_expires": iso(now_utc() + timedelta(days=2)),
+            }
+        },
+    )
+    link = f"{FRONTEND_URL}/verify?token={token}"
+    logger.info("VERIFY LINK RESEND for %s: %s", email, link)
+    await db.pending_verifications.insert_one(
+        {"email": email, "link": link, "created_at": iso(now_utc()), "consumed": False}
+    )
+    return {"ok": True, "verify_link_dev": link}
+
+
+# ---- Suggestions / Ratings / Corrections / User Builds ----
+class SuggestionIn(BaseModel):
+    text: str
+    page: Optional[str] = None
+
+
+@app.post("/api/suggestions")
+async def submit_suggestion(payload: SuggestionIn, user: dict = Depends(current_user)):
+    text = (payload.text or "").strip()
+    if not (1 <= len(text) <= 500):
+        raise HTTPException(status_code=400, detail="Suggestion must be 1-500 characters")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "name": user.get("name"),
+        "text": text,
+        "page": payload.page,
+        "status": "new",
+        "created_at": iso(now_utc()),
+    }
+    await db.suggestions.insert_one(doc)
+    return {"ok": True, "id": doc["id"]}
+
+
+@app.get("/api/suggestions")
+async def list_suggestions(user: dict = Depends(require_admin), status: Optional[str] = None):
+    q = {}
+    if status:
+        q["status"] = status
+    docs = await db.suggestions.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return {"items": docs}
+
+
+@app.post("/api/suggestions/{sid}/mark")
+async def mark_suggestion(sid: str, status: str = Query(...), user: dict = Depends(require_admin)):
+    if status not in ("new", "reviewed", "actioned", "dismissed"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    res = await db.suggestions.update_one({"id": sid}, {"$set": {"status": status}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True}
+
+
+class RatingIn(BaseModel):
+    stars: int
+    review: Optional[str] = None
+
+
+@app.post("/api/ratings")
+async def submit_rating(payload: RatingIn, user: dict = Depends(current_user)):
+    if not (1 <= payload.stars <= 5):
+        raise HTTPException(status_code=400, detail="Stars must be 1-5")
+    review = (payload.review or "").strip()
+    if len(review) > 200:
+        raise HTTPException(status_code=400, detail="Review must be 200 characters or less")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "name": user.get("name"),
+        "stars": payload.stars,
+        "review": review,
+        "created_at": iso(now_utc()),
+    }
+    await db.ratings.insert_one(doc)
+    return {"ok": True, "id": doc["id"]}
+
+
+@app.get("/api/ratings")
+async def list_ratings(user: dict = Depends(require_admin)):
+    docs = await db.ratings.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    avg = (sum(d["stars"] for d in docs) / len(docs)) if docs else 0
+    return {"items": docs, "average": round(avg, 2), "count": len(docs)}
+
+
+class CorrectionIn(BaseModel):
+    tab: Optional[str] = None
+    row_index: Optional[int] = None
+    column: Optional[str] = None
+    description: str  # what's wrong / missing
+    proposed_value: Optional[str] = None
+    source_url: Optional[str] = None
+
+
+@app.post("/api/corrections")
+async def submit_correction(payload: CorrectionIn, user: dict = Depends(current_user)):
+    description = (payload.description or "").strip()
+    if not (1 <= len(description) <= 1000):
+        raise HTTPException(status_code=400, detail="Description must be 1-1000 chars")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "name": user.get("name"),
+        "tab": payload.tab,
+        "row_index": payload.row_index,
+        "column": payload.column,
+        "description": description,
+        "proposed_value": payload.proposed_value,
+        "source_url": payload.source_url,
+        "status": "new",
+        "created_at": iso(now_utc()),
+    }
+    await db.corrections.insert_one(doc)
+    return {"ok": True, "id": doc["id"]}
+
+
+@app.get("/api/corrections")
+async def list_corrections(user: dict = Depends(require_admin), status: Optional[str] = None):
+    q = {}
+    if status:
+        q["status"] = status
+    docs = await db.corrections.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return {"items": docs}
+
+
+@app.post("/api/corrections/{cid}/mark")
+async def mark_correction(cid: str, status: str = Query(...), user: dict = Depends(require_admin)):
+    if status not in ("new", "reviewed", "fixed", "dismissed"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    res = await db.corrections.update_one({"id": cid}, {"$set": {"status": status}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True}
+
+
+# User Builds (any user can save their own)
+class UserBuildIn(BaseModel):
+    name: str
+    spec: dict
+    estimate: Optional[dict] = None
+
+
+@app.post("/api/user_builds")
+async def save_user_build(payload: UserBuildIn, user: dict = Depends(current_user)):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Build name required")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "name": name,
+        "spec": payload.spec,
+        "estimate": payload.estimate,
+        "created_at": iso(now_utc()),
+    }
+    await db.user_builds.insert_one(doc)
+    return {"ok": True, "id": doc["id"]}
+
+
+@app.get("/api/user_builds")
+async def list_user_builds(user: dict = Depends(current_user)):
+    docs = (
+        await db.user_builds.find({"user_id": user["user_id"]}, {"_id": 0, "user_id": 0})
+        .sort("created_at", -1)
+        .to_list(200)
+    )
+    return {"items": docs}
+
+
+@app.delete("/api/user_builds/{bid}")
+async def delete_user_build(bid: str, user: dict = Depends(current_user)):
+    res = await db.user_builds.delete_one({"id": bid, "user_id": user["user_id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True}
 
 
 # ---- CORS ----

@@ -15,6 +15,25 @@ export const api = {
   loginUrl: () => client.get("/auth/login").then((r) => r.data),
   logout: () => client.post("/auth/logout").then((r) => r.data),
 
+  register: (payload) => client.post("/auth/register", payload).then((r) => r.data),
+  passwordLogin: (payload) => client.post("/auth/login", payload).then((r) => r.data),
+  resendVerification: (payload) => client.post("/auth/resend_verification", payload).then((r) => r.data),
+
+  submitSuggestion: (payload) => client.post("/suggestions", payload).then((r) => r.data),
+  listSuggestions: (status) => client.get("/suggestions", { params: status ? { status } : {} }).then((r) => r.data),
+  markSuggestion: (id, status) => client.post(`/suggestions/${id}/mark`, null, { params: { status } }).then((r) => r.data),
+
+  submitRating: (payload) => client.post("/ratings", payload).then((r) => r.data),
+  listRatings: () => client.get("/ratings").then((r) => r.data),
+
+  submitCorrection: (payload) => client.post("/corrections", payload).then((r) => r.data),
+  listCorrections: (status) => client.get("/corrections", { params: status ? { status } : {} }).then((r) => r.data),
+  markCorrection: (id, status) => client.post(`/corrections/${id}/mark`, null, { params: { status } }).then((r) => r.data),
+
+  saveBuild: (payload) => client.post("/user_builds", payload).then((r) => r.data),
+  listBuilds: () => client.get("/user_builds").then((r) => r.data),
+  deleteBuild: (id) => client.delete(`/user_builds/${id}`).then((r) => r.data),
+
   connectSheet: (idOrUrl) =>
     client.post("/sheets/connect", { spreadsheet_id_or_url: idOrUrl }).then((r) => r.data),
   tabs: () => client.get("/sheets/tabs").then((r) => r.data),

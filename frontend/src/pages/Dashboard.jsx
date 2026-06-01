@@ -10,18 +10,24 @@ import BuildConfigurator from "@/components/BuildConfigurator";
 import CuratorAgent from "@/components/CuratorAgent";
 import ConfidenceHeatmap from "@/components/ConfidenceHeatmap";
 import CompatibilityMatrix from "@/components/CompatibilityMatrix";
+import AdminInbox from "@/components/AdminInbox";
+import SuggestionBox from "@/components/SuggestionBox";
+import RatingPopup from "@/components/RatingPopup";
 import ConnectSheet from "@/components/ConnectSheet";
-import { Robot, ShieldCheck, Graph } from "@phosphor-icons/react";
+import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown } from "@phosphor-icons/react";
 
-const VIEWS = {
-  data: { label: "Database", icon: Database },
-  heatmap: { label: "Confidence", icon: ShieldCheck },
-  compat: { label: "Compatibility", icon: Graph },
-  audit: { label: "AI Audit", icon: Brain },
-  curator: { label: "Curator Agent", icon: Robot },
-  build: { label: "Build Lab", icon: GitFork },
-  approvals: { label: "Approvals", icon: ListChecks },
-  chat: { label: "Assistant", icon: ChatCircleDots },
+const VIEW_ADMIN_ONLY = new Set(["audit", "curator", "approvals", "inbox"]);
+
+const VIEWS_ALL = {
+  data: { label: "Database", icon: Database, viewer: true },
+  heatmap: { label: "Confidence", icon: ShieldCheck, viewer: true },
+  compat: { label: "Compatibility", icon: Graph, viewer: true },
+  build: { label: "Build Lab", icon: GitFork, viewer: true },
+  chat: { label: "Assistant", icon: ChatCircleDots, viewer: true },
+  audit: { label: "AI Audit", icon: Brain, viewer: false },
+  curator: { label: "Curator Agent", icon: Robot, viewer: false },
+  approvals: { label: "Approvals", icon: ListChecks, viewer: false },
+  inbox: { label: "Inbox", icon: TrayArrowDown, viewer: false },
 };
 
 export default function Dashboard() {
@@ -61,8 +67,13 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (user?.connected) {
-      if (user.sheet_id) loadTabs();
-      else setNeedsConnect(true);
+      if (user.role === "admin") {
+        if (user.sheet_id) loadTabs();
+        else setNeedsConnect(true);
+      } else {
+        // Viewers see the admin's shared data — read tabs (admin must have connected)
+        loadTabs();
+      }
       loadPending();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,6 +84,11 @@ export default function Dashboard() {
     const s = search.toLowerCase();
     return tabs.filter((t) => t.name.toLowerCase().includes(s));
   }, [tabs, search]);
+
+  const isAdmin = user?.role === "admin";
+  const VIEWS = useMemo(() => {
+    return Object.fromEntries(Object.entries(VIEWS_ALL).filter(([_, v]) => isAdmin || v.viewer));
+  }, [isAdmin]);
 
   if (needsConnect) {
     return (
@@ -181,7 +197,14 @@ export default function Dashboard() {
             <div className="h-7 w-7 rounded-sm bg-zinc-800" />
           )}
           <div className="flex-1 min-w-0 text-xs">
-            <div className="truncate text-zinc-200">{user?.name || user?.email}</div>
+            <div className="truncate text-zinc-200 flex items-center gap-1.5">
+              {user?.name || user?.email?.split("@")[0]}
+              {isAdmin && (
+                <span title="Admin" className="inline-flex items-center gap-1 text-[9px] mono px-1 py-0.5 rounded-sm bg-amber-500/20 border border-amber-500/40 text-amber-300">
+                  <Crown size={8} weight="fill" /> ADMIN
+                </span>
+              )}
+            </div>
             <div className="truncate text-zinc-500 mono">{user?.email}</div>
           </div>
           <button
@@ -205,17 +228,18 @@ export default function Dashboard() {
             }}
           />
         )}
-        {view === "audit" && activeTab && (
+        {view === "audit" && activeTab && isAdmin && (
           <AuditPanel
             tabName={activeTab}
             onApprovalCreated={loadPending}
           />
         )}
         {view === "build" && <BuildConfigurator />}
-        {view === "curator" && <CuratorAgent tabs={tabs} onApprovalCreated={loadPending} />}
+        {view === "curator" && isAdmin && <CuratorAgent tabs={tabs} onApprovalCreated={loadPending} />}
         {view === "heatmap" && <ConfidenceHeatmap />}
         {view === "compat" && <CompatibilityMatrix />}
-        {view === "approvals" && (
+        {view === "inbox" && isAdmin && <AdminInbox />}
+        {view === "approvals" && isAdmin && (
           <ApprovalQueue
             onChange={loadPending}
           />
@@ -230,6 +254,8 @@ export default function Dashboard() {
           </div>
         )}
       </main>
+      <SuggestionBox />
+      <RatingPopup />
     </div>
   );
 }

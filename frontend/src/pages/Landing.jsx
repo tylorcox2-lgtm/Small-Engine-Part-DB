@@ -1,28 +1,62 @@
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { Engine, GoogleLogo, ShieldCheck, ChartLine, Sparkle } from "@phosphor-icons/react";
+import { api } from "@/lib/api";
+import { Engine, GoogleLogo, ShieldCheck, ChartLine, Sparkle, Envelope, Lock, At, UserPlus, SignIn, Warning } from "@phosphor-icons/react";
 
 const HERO = "https://static.prod-images.emergentagent.com/jobs/a38fcae0-7358-41c7-a497-db45e5ce6559/images/de6635750677e4d6aecfb623fc0e0df66e2308c305dbce06d53cbd0d10389197.png";
 
-export default function Landing() {
-  const { signIn } = useAuth();
-  const [loading, setLoading] = useState(false);
+function formatError(detail) {
+  if (!detail) return "Something went wrong.";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((e) => e?.msg || JSON.stringify(e)).join(" ");
+  return detail.msg || String(detail);
+}
 
-  const onSignIn = async () => {
+export default function Landing() {
+  const { signIn, refresh } = useAuth();
+  const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState("login"); // login | register
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [err, setErr] = useState(null);
+  const [success, setSuccess] = useState(null);
+
+  const params = new URLSearchParams(window.location.search);
+  const oauthError = params.get("error");
+  const verified = params.get("verified");
+  const verifyError = params.get("verify_error");
+
+  const submit = async (e) => {
+    e.preventDefault();
     setLoading(true);
+    setErr(null);
+    setSuccess(null);
     try {
-      await signIn();
+      if (mode === "register") {
+        const r = await api.register({ email, password, name });
+        setSuccess(`Account created for ${r.email}. Please verify your email — your verification link will appear in the admin inbox momentarily (auto-email coming soon).`);
+        setMode("login");
+      } else {
+        await api.passwordLogin({ email, password });
+        await refresh();
+        window.location.href = "/dashboard";
+      }
     } catch (e) {
+      setErr(formatError(e?.response?.data?.detail));
+    } finally {
       setLoading(false);
     }
   };
 
-  const params = new URLSearchParams(window.location.search);
-  const error = params.get("error");
+  const googleSignIn = async () => {
+    setLoading(true);
+    try { await signIn(); }
+    catch { setLoading(false); }
+  };
 
   return (
     <div className="min-h-screen bg-[#09090b] text-[#f8fafc] relative overflow-hidden">
-      {/* Top bar */}
       <header className="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-[1400px] mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -30,27 +64,18 @@ export default function Landing() {
               <Engine size={20} weight="fill" className="text-white" />
             </div>
             <div>
-              <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>
-                ENGINE.DB
-              </div>
-              <div className="data-label" style={{ fontSize: 9, letterSpacing: "0.25em" }}>
-                ENGINEERING AGENT
-              </div>
+              <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>ENGINE.DB</div>
+              <div className="data-label" style={{ fontSize: 9, letterSpacing: "0.25em" }}>ENGINEERING AGENT</div>
             </div>
           </div>
-          <div className="data-label hidden sm:block">v0.1 / CLAUDE SONNET 4.5</div>
+          <div className="data-label hidden sm:block">v0.2 / CLAUDE SONNET 4.5</div>
         </div>
       </header>
 
-      {/* Hero */}
       <section className="relative">
-        <div
-          className="absolute inset-0 bg-cover bg-center grain"
-          style={{ backgroundImage: `url(${HERO})`, opacity: 0.35 }}
-          aria-hidden
-        />
+        <div className="absolute inset-0 bg-cover bg-center grain" style={{ backgroundImage: `url(${HERO})`, opacity: 0.3 }} aria-hidden />
         <div className="absolute inset-0 bg-gradient-to-b from-zinc-950/40 via-zinc-950/70 to-[#09090b]" />
-        <div className="relative max-w-[1400px] mx-auto px-6 pt-16 pb-24 grid lg:grid-cols-[1.3fr_1fr] gap-12 items-center">
+        <div className="relative max-w-[1400px] mx-auto px-6 pt-16 pb-24 grid lg:grid-cols-[1.2fr_1fr] gap-12 items-center">
           <div>
             <div className="data-label mb-4 text-blue-400">SINGLE-CYLINDER · 79CC — 420CC</div>
             <h1 className="text-5xl sm:text-6xl lg:text-7xl font-black tracking-[-0.03em] leading-[0.95]">
@@ -58,97 +83,126 @@ export default function Landing() {
               <span className="text-blue-500">measure every spec.</span>
             </h1>
             <p className="mt-6 text-zinc-400 text-lg max-w-xl leading-relaxed">
-              An engineering-grade agent that audits, corrects, and expands your engine parts
-              database. Cylinder heads, cams, valvetrain, dyno logs, build combos — all linked,
-              all sourced, all confidence-rated.
+              Engineering-grade database for small race engines. Confidence-rated specs, AI-validated builds, autonomous curation.
             </p>
+            <div className="mt-8 flex items-center gap-3 text-xs">
+              <ShieldCheck size={16} className="text-emerald-400" />
+              <span className="text-zinc-500 mono">admin-controlled writes · open viewing</span>
+            </div>
+          </div>
 
-            <div className="mt-10 flex flex-col sm:flex-row gap-3">
+          {/* Auth card */}
+          <div className="relative">
+            <div className="backdrop-blur-xl bg-black/65 border border-white/10 p-6 rounded-sm">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div className="data-label">{mode === "register" ? "CREATE ACCOUNT" : "SIGN IN"}</div>
+                <button
+                  onClick={() => { setMode(mode === "login" ? "register" : "login"); setErr(null); setSuccess(null); }}
+                  className="text-xs mono text-blue-400 hover:text-blue-300"
+                  data-testid="toggle-auth-mode"
+                >
+                  {mode === "login" ? "→ register" : "→ sign in"}
+                </button>
+              </div>
+
+              {verified && (
+                <div className="mt-4 border border-emerald-900/50 bg-emerald-950/30 text-emerald-200 px-3 py-2 rounded-sm text-sm">
+                  ✓ Email verified! You can sign in.
+                </div>
+              )}
+              {verifyError && (
+                <div className="mt-4 border border-orange-900/50 bg-orange-950/30 text-orange-200 px-3 py-2 rounded-sm text-sm">
+                  Verification problem: {verifyError.replace(/_/g, " ")}
+                </div>
+              )}
+              {oauthError && (
+                <div className="mt-4 border border-red-900/70 bg-red-950/40 text-red-300 px-3 py-2 rounded-sm text-sm">
+                  Sign-in error: {oauthError.replace(/_/g, " ")}
+                </div>
+              )}
+
               <button
                 data-testid="signin-google-btn"
-                onClick={onSignIn}
+                onClick={googleSignIn}
                 disabled={loading}
-                className="inline-flex items-center gap-3 px-6 py-3.5 bg-white text-zinc-900 hover:bg-zinc-200 transition-colors duration-150 rounded-sm font-medium disabled:opacity-60"
+                className="mt-5 w-full inline-flex items-center justify-center gap-3 px-4 py-2.5 bg-white text-zinc-900 hover:bg-zinc-200 transition-colors duration-150 rounded-sm font-medium disabled:opacity-60"
               >
-                <GoogleLogo size={20} weight="bold" />
-                {loading ? <span className="ticker mono">CONNECTING…</span> : "Connect Google Sheet"}
+                <GoogleLogo size={18} weight="bold" />
+                {loading ? <span className="ticker mono">…</span> : "Continue with Google"}
               </button>
-              <div className="flex items-center gap-2 px-3 py-2 border border-zinc-800 rounded-sm text-zinc-400 text-sm">
-                <ShieldCheck size={16} className="text-emerald-400" />
-                <span className="mono">spreadsheets.read+write · only your sheet</span>
-              </div>
-            </div>
 
-            {error && (
-              <div className="mt-6 border border-red-900/70 bg-red-950/40 text-red-300 px-4 py-3 rounded-sm text-sm">
-                Sign-in error: {error.replace(/_/g, " ")}
+              <div className="my-4 flex items-center gap-3">
+                <div className="flex-1 h-px bg-zinc-800" />
+                <span className="text-xs mono text-zinc-600">or</span>
+                <div className="flex-1 h-px bg-zinc-800" />
               </div>
-            )}
-          </div>
 
-          {/* Glass card with feature panel */}
-          <div className="relative">
-            <div className="backdrop-blur-xl bg-black/55 border border-white/10 p-6 rounded-sm">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                <div className="data-label">SYSTEM STATUS</div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="mono text-xs text-emerald-300">READY</span>
+              <form onSubmit={submit} className="space-y-2.5">
+                {mode === "register" && (
+                  <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 focus-within:border-blue-500 px-3 rounded-sm">
+                    <At size={14} className="text-zinc-500" />
+                    <input
+                      data-testid="auth-name-input"
+                      type="text"
+                      placeholder="display name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="flex-1 bg-transparent py-2 text-sm mono outline-none"
+                    />
+                  </div>
+                )}
+                <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 focus-within:border-blue-500 px-3 rounded-sm">
+                  <Envelope size={14} className="text-zinc-500" />
+                  <input
+                    data-testid="auth-email-input"
+                    type="email"
+                    required
+                    placeholder="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="flex-1 bg-transparent py-2 text-sm mono outline-none"
+                  />
                 </div>
-              </div>
-              <ul className="mt-5 space-y-4 text-sm">
-                {[
-                  { icon: ChartLine, label: "22 SHEET TABS · CYLINDER HEADS · CAMS · DYNO" },
-                  { icon: Sparkle, label: "AI AUDIT · DUPLICATE · MISSING · SUSPICIOUS" },
-                  { icon: ShieldCheck, label: "APPROVAL QUEUE · CONFIDENCE-RATED WRITES" },
-                ].map(({ icon: Icon, label }) => (
-                  <li key={label} className="flex items-start gap-3">
-                    <Icon size={18} className="text-blue-400 mt-0.5" weight="bold" />
-                    <span className="text-zinc-300 leading-relaxed">{label}</span>
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-6 border-t border-zinc-800 pt-4">
-                <div className="data-label text-zinc-500 mb-2">CONFIDENCE TAXONOMY</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    ["OEM", "text-emerald-300 border-emerald-500/40"],
-                    ["MFR", "text-emerald-300 border-emerald-500/40"],
-                    ["DYNO", "text-blue-300 border-blue-500/40"],
-                    ["COMM", "text-yellow-300 border-yellow-500/40"],
-                    ["EST", "text-orange-300 border-orange-500/40"],
-                    ["UNV", "text-red-300 border-red-500/40"],
-                  ].map(([k, cls]) => (
-                    <span
-                      key={k}
-                      className={`mono text-[10px] tracking-wider px-2 py-1 border rounded-sm bg-zinc-900/50 ${cls}`}
-                    >
-                      {k}
-                    </span>
-                  ))}
+                <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 focus-within:border-blue-500 px-3 rounded-sm">
+                  <Lock size={14} className="text-zinc-500" />
+                  <input
+                    data-testid="auth-password-input"
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder={mode === "register" ? "password (min 8 chars)" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="flex-1 bg-transparent py-2 text-sm mono outline-none"
+                  />
                 </div>
+                {err && (
+                  <div className="border border-red-900/60 bg-red-950/30 text-red-300 px-3 py-2 rounded-sm text-xs mono">
+                    {err}
+                  </div>
+                )}
+                {success && (
+                  <div className="border border-emerald-900/60 bg-emerald-950/30 text-emerald-200 px-3 py-2 rounded-sm text-xs">
+                    {success}
+                  </div>
+                )}
+                <button
+                  data-testid="auth-submit-btn"
+                  type="submit"
+                  disabled={loading || !email || password.length < 8}
+                  className="w-full inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white px-4 py-2.5 rounded-sm font-medium"
+                >
+                  {mode === "register" ? <UserPlus size={16} /> : <SignIn size={16} />}
+                  {loading ? <span className="ticker mono">…</span> : (mode === "register" ? "Create account" : "Sign in")}
+                </button>
+              </form>
+
+              <div className="mt-4 border-t border-zinc-800 pt-3 text-[10px] mono text-zinc-500 leading-relaxed flex items-start gap-2">
+                <Warning size={12} className="text-yellow-400 flex-shrink-0 mt-0.5" />
+                <span>Only the site admin can edit data, run audits, or control the agent. All users may view the database, build & save engine combos, submit suggestions, and report incorrect info.</span>
               </div>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* Feature strip */}
-      <section className="border-y border-zinc-900 bg-zinc-950/60">
-        <div className="max-w-[1400px] mx-auto px-6 py-10 grid grid-cols-2 md:grid-cols-4 gap-8">
-          {[
-            ["20+", "DATA CATEGORIES"],
-            ["79—420cc", "ENGINE SCOPE"],
-            ["6", "CONFIDENCE LEVELS"],
-            ["LIVE", "DUAL-WAY SYNC"],
-          ].map(([num, label]) => (
-            <div key={label}>
-              <div className="text-3xl sm:text-4xl font-black tracking-tighter" style={{ fontFamily: "Chivo" }}>
-                {num}
-              </div>
-              <div className="data-label mt-1 text-zinc-500">{label}</div>
-            </div>
-          ))}
         </div>
       </section>
 
