@@ -186,7 +186,10 @@ export function PublicProfileView({ uid, onBack }) {
     const [prof, b] = await Promise.all([api.profilePublic(uid), api.userBuilds(uid)]);
     setP(prof); setBuilds(b.items || []);
   };
-  useEffect(() => { load(); }, [uid]);
+// eslint-disable-next-line react-hooks/exhaustive-deps
+useEffect(() => {
+  load();
+}, []);
 
   const toggleFollow = async () => {
     setBusy(true);
