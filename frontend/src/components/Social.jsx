@@ -117,7 +117,8 @@ export function CommunityBrowse({ onOpenProfile }) {
 // eslint-disable-next-line react-hooks/exhaustive-deps
 useEffect(() => {
   load();
-}, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [load]);
 
   return (
     <div className="flex-1 overflow-auto">
