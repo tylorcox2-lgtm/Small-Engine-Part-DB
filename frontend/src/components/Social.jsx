@@ -101,13 +101,23 @@ export function CommunityBrowse({ onOpenProfile }) {
   const [loading, setLoading] = useState(true);
 
   const load = async () => {
-    setLoading(true);
-    try {
-      const [b, p] = await Promise.all([api.publicBuilds(30), api.profileBrowse(50)]);
-      setBuilds(b.items || []); setProfiles(p.items || []);
-    } finally { setLoading(false); }
-  };
-  useEffect(() => { load(); }, []);
+  setLoading(true);
+  try {
+    const [b, p] = await Promise.all([
+      api.publicBuilds(30),
+      api.profileBrowse(50)
+    ]);
+    setBuilds(b.items || []);
+    setProfiles(p.items || []);
+  } finally {
+    setLoading(false);
+  }
+};
+
+// eslint-disable-next-line react-hooks/exhaustive-deps
+useEffect(() => {
+  load();
+}, []);
 
   return (
     <div className="flex-1 overflow-auto">
