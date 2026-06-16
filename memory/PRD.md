@@ -56,3 +56,32 @@
 - `JWT_SECRET` set (unused yet — sessions remain itsdangerous-signed)
 - Google OAuth client configured for `https://minibike-social-beta.preview.emergentagent.com`
 - App in OAuth "Testing" mode → add Test Users in Google Cloud Console
+
+---
+
+## CHANGELOG
+
+### 2026-06-01 — Theme consistency + viewer routing + route-ordering fix (validated)
+- **Rebrand recolor completed:** Converted ALL interior components (Dashboard, Social, Build Lab, Sheet Viewer, Chat, Audit, Curator, Compatibility, Confidence, etc.) from the old blue palette to the neon-green/black/grey/yellow "Throttle Link" aesthetic. No leftover blue accents (DOM color audit confirmed).
+- **Sidebar branding:** Replaced generic blue engine icon with the custom `ThrottleLinkLogo` SVG; brand name now neon.
+- **Viewer routing fix:** Standard (viewer) users now default to the **Community** view and never see the admin "Connect Your Sheet" screen (`needsConnect` only triggers for admins). `Dashboard.jsx`.
+- **Backend route-ordering bug fixed:** `/api/profile/browse` was being shadowed by `/api/profile/{uid}` (returned 404). Moved `browse` route declaration above the `{uid}` catch-all. Regression test added.
+- **Validation:** testing agent — 100% backend (18/18 pytest in `/app/backend/tests/test_throttle_social.py`), 100% frontend viewer journey. No critical/UI bugs.
+
+### Known minor items (non-blocking, from validation)
+- Brute-force lockout keyed only on email (targeted-lockout DoS possible) — consider email+IP.
+- `verify_link_dev` still returned by `/api/auth/register` — remove once email-send (Resend) is wired.
+- `PUT /api/profile/me` does full overwrite; a future partial-PATCH client could clobber list fields.
+- `server.py` is ~3411 lines — split into routers (auth/profile/builds/social/sheets/ai/agent) before adding Phase 2+ features.
+
+## Throttle Link social roadmap (pending user go-ahead per phase)
+- **Phase 2 (P0):** Build-Help Posts + Community Q&A (post problem w/ photos/budget, community + AI respond)
+- **Phase 3 (P1):** Map + Local Discovery (opt-in location, local chat rooms)
+- **Phase 4 (P1):** Rides + Route Tracking (GPS ride tracking, group ride planning)
+- **Phase 5 (P1):** Clubs + Events (club pages, members, RSVPs)
+- **Phase 6 (P2):** Marketplace (user-to-user parts trading w/ reputation gates)
+- **Phase 7 (P2):** Reputation, Badges, Calculators (gear ratio, jetting, top speed)
+- **Phase 8 (P2):** Mobile app via Capacitor; Monetization (Stripe Pro tiers + affiliate rewriter)
+
+## Test account (verified viewer)
+- `rider@throttle.test` / `Throttle123!` — see `/app/memory/test_credentials.md`
