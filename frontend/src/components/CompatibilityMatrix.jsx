@@ -68,7 +68,7 @@ export default function CompatibilityMatrix() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <Graph size={20} weight="fill" className="text-blue-400" />
+        <Graph size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">COMPATIBILITY MATRIX</div>
           <div className="text-xl font-bold tracking-tight">Pairwise fitment & interference</div>
@@ -92,7 +92,7 @@ export default function CompatibilityMatrix() {
           data-testid="compat-rebuild-btn"
           onClick={build}
           disabled={building}
-          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white px-4 py-2 rounded-sm text-sm font-medium"
+          className="inline-flex items-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black px-4 py-2 rounded-sm text-sm font-medium"
         >
           {building ? (
             <><ArrowsClockwise size={14} className="animate-spin" /> <span className="ticker mono">BUILDING…</span></>

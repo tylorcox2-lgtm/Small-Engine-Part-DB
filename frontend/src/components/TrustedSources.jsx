@@ -4,7 +4,7 @@ import { Globe, Plus, Trash, Lightning, Star, Storefront, Wrench, ChatsCircle, S
 
 const TIERS = [
   { key: "oem", label: "OEM", icon: Star, cls: "border-emerald-500/60 text-emerald-300 bg-emerald-950/30", desc: "Original equipment manufacturer (Honda, Predator OEM)" },
-  { key: "manufacturer", label: "MFR", icon: Wrench, cls: "border-blue-500/60 text-blue-300 bg-blue-950/30", desc: "Part manufacturers (ARC, Wiseco, Mikuni…)" },
+  { key: "manufacturer", label: "MFR", icon: Wrench, cls: "border-[#c5ff00]/50 text-[#c5ff00] bg-[#c5ff00]/10", desc: "Part manufacturers (ARC, Wiseco, Mikuni…)" },
   { key: "vendor", label: "VENDOR", icon: Storefront, cls: "border-yellow-500/60 text-yellow-300 bg-yellow-950/30", desc: "Retailers/race shops with detailed product pages" },
   { key: "community", label: "COMM", icon: ChatsCircle, cls: "border-zinc-500/60 text-zinc-300 bg-zinc-900/30", desc: "Forums and community knowledge" },
 ];
@@ -102,7 +102,7 @@ export default function TrustedSources() {
           data-testid="seed-default-sources-btn"
           onClick={seedDefaults}
           disabled={seeding}
-          className="inline-flex items-center gap-1.5 px-2 py-1 border border-blue-700 bg-blue-900/30 hover:bg-blue-900/60 text-blue-200 rounded-sm text-xs"
+          className="inline-flex items-center gap-1.5 px-2 py-1 border border-[#c5ff00]/40 bg-[#c5ff00]/10 hover:bg-[#c5ff00]/10 text-[#d8ff7a] rounded-sm text-xs"
         >
           {seeding ? <Spinner size={12} className="animate-spin" /> : <Lightning size={12} weight="fill" />}
           Seed defaults
@@ -121,7 +121,7 @@ export default function TrustedSources() {
             placeholder="domain.com (e.g. arcracing.com)"
             value={draft.domain}
             onChange={(e) => setDraft({ ...draft, domain: e.target.value })}
-            className="bg-zinc-950 border border-zinc-800 focus:border-blue-500 px-2 py-1.5 text-sm mono outline-none rounded-sm"
+            className="bg-zinc-950 border border-zinc-800 focus:border-[#c5ff00] px-2 py-1.5 text-sm mono outline-none rounded-sm"
           />
           <select
             data-testid="source-tier-select"
@@ -140,7 +140,7 @@ export default function TrustedSources() {
             placeholder="display name (optional)"
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            className="bg-zinc-950 border border-zinc-800 focus:border-blue-500 px-2 py-1.5 text-sm mono outline-none rounded-sm"
+            className="bg-zinc-950 border border-zinc-800 focus:border-[#c5ff00] px-2 py-1.5 text-sm mono outline-none rounded-sm"
           />
           <button
             data-testid="add-source-btn"

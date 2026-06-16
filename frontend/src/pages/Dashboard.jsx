@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut, Engine as EngineIcon } from "@phosphor-icons/react";
+import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut } from "@phosphor-icons/react";
 import SheetViewer from "@/components/SheetViewer";
 import AuditPanel from "@/components/AuditPanel";
 import ChatPanel from "@/components/ChatPanel";
@@ -15,6 +15,7 @@ import SuggestionBox from "@/components/SuggestionBox";
 import RatingPopup from "@/components/RatingPopup";
 import ConnectSheet from "@/components/ConnectSheet";
 import { ProfileEditor, CommunityBrowse, PublicProfileView } from "@/components/Social";
+import ThrottleLinkLogo from "@/components/Logo";
 import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users } from "@phosphor-icons/react";
 
 const VIEWS_ALL = {
@@ -52,7 +53,8 @@ export default function Dashboard() {
       if (!activeTab && (t.tabs || []).length) setActiveTab(t.tabs[0].name);
       setNeedsConnect(false);
     } catch (e) {
-      if (e?.response?.status === 400) setNeedsConnect(true);
+      // Only the admin is ever asked to connect a sheet. Viewers just see an empty Build DB.
+      if (e?.response?.status === 400 && user?.role === "admin") setNeedsConnect(true);
     } finally {
       setLoadingTabs(false);
     }
@@ -68,16 +70,16 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (user?.connected) {
-      if (user.role === "admin") {
-        if (user.sheet_id) loadTabs();
-        else setNeedsConnect(true);
-      } else {
-        // Viewers see the admin's shared data — read tabs (admin must have connected)
-        loadTabs();
-      }
-      loadPending();
+    if (!user) return;
+    if (user.role === "admin") {
+      if (user.sheet_id) loadTabs();
+      else setNeedsConnect(true);
+    } else {
+      // Standard users default to the Community feed and never see the sheet connect flow.
+      setView("community");
+      loadTabs();
     }
+    loadPending();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.user_id]);
 
@@ -109,11 +111,9 @@ export default function Dashboard() {
       {/* Sidebar */}
       <aside className="w-72 border-r border-zinc-800 bg-zinc-950 flex flex-col" data-testid="sidebar">
         <div className="px-4 py-4 border-b border-zinc-800 flex items-center gap-3">
-          <div className="h-8 w-8 bg-blue-600 flex items-center justify-center rounded-sm">
-            <EngineIcon size={20} weight="fill" className="text-white" />
-          </div>
+          <ThrottleLinkLogo size={34} />
           <div className="flex-1 min-w-0">
-            <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
+            <div className="font-black text-sm tracking-tight neon" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
             <div className="data-label truncate text-zinc-500" style={{ fontSize: 9 }}>{sheetTitle || "Build DB"}</div>
           </div>
         </div>
@@ -137,7 +137,7 @@ export default function Dashboard() {
                 <Icon size={16} weight={isActive ? "fill" : "regular"} />
                 <span className="flex-1 text-left">{v.label}</span>
                 {badge !== null && (
-                  <span className="mono text-[10px] bg-blue-600 text-white px-1.5 py-0.5 rounded-sm">{badge}</span>
+                  <span className="mono text-[10px] bg-[#c5ff00] text-black px-1.5 py-0.5 rounded-sm">{badge}</span>
                 )}
               </button>
             );
@@ -181,11 +181,11 @@ export default function Dashboard() {
               }}
               className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-sm transition-colors rounded-sm mono ${
                 activeTab === t.name
-                  ? "bg-zinc-900 border border-zinc-700 text-blue-300"
+                  ? "bg-zinc-900 border border-zinc-700 text-[#c5ff00]"
                   : "border border-transparent text-zinc-400 hover:bg-zinc-900/60 hover:text-white"
               }`}
             >
-              <CaretDown size={10} className={activeTab === t.name ? "text-blue-400" : "text-zinc-600"} />
+              <CaretDown size={10} className={activeTab === t.name ? "text-[#c5ff00]" : "text-zinc-600"} />
               <span className="truncate flex-1">{t.name}</span>
               <span className="text-zinc-600 text-[10px]">{t.rows}r</span>
             </button>

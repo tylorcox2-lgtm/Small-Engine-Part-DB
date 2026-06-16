@@ -1,0 +1,46 @@
+{
+  "summary": "End-to-end validation of Throttle Link viewer/social flows after the blue->neon-green recolor and FastAPI route-ordering fix. 18 pytest backend tests + Playwright viewer journey all pass. Viewer login lands on Community (not ConnectSheet); admin nav items hidden for viewers; profile/browse no longer shadowed by /profile/{uid}; profile save, follow/unfollow, build save + publish + listing, brute-force 429, verify-required 403, logout, and session cookie all verified.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/verify", "issue": "Returns a 302 RedirectResponse rather than JSON. Fine for the SPA flow, but means any client trying to programmatically detect failure must look at query params on the landing page (verify_error=invalid_or_used|expired) instead of a status code."},
+      {"endpoint": "/api/auth/register", "issue": "Response still leaks verify_link_dev. Marked TODO in code; remove before production once email-send is wired."},
+      {"endpoint": "/api/profile/me (PUT)", "issue": "ProfileIn defaults list/dict fields to mutable defaults (engine_types: list[str] = []); functionally OK in pydantic v2 because they are recreated per instance, but combined with model_dump(exclude_none=False) any unspecified list will overwrite the saved value with []. Currently the SPA always sends the full payload so it works, but a partial PATCH would clobber data."},
+      {"endpoint": "/api/auth/login lockout", "issue": "Lockout key is only the email address; an attacker can trigger lockout on any registered email and lock out the legitimate user (DoS by knowing the email). Consider also keying on IP or implementing exponential backoff."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Community / empty state", "issues": ["Empty 'No public builds yet.' message uses muted zinc-500 on near-black — acceptable but could be slightly higher contrast."]},
+      {"screen": "All views", "issues": ["Neon-green (#c5ff00) on dark background renders well; no leftover blue accents found in DOM color audit. Tested across nav-community, nav-profile, nav-build, nav-heatmap, nav-compat, nav-chat, nav-data."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_throttle_social.py",
+    "/app/test_reports/pytest/throttle_social.xml"
+  ],
+  "action_items": [
+    "Optional: harden brute-force lockout by combining email + IP to prevent targeted account-lockout DoS.",
+    "Optional: remove verify_link_dev from POST /api/auth/register response once a real email provider is wired.",
+    "Optional: switch /api/profile/me PUT to partial update semantics (only overwrite explicitly-provided fields) to be safer for future clients."
+  ],
+  "critical_code_review_comments": [
+    "Route ordering on /api/profile/browse vs /api/profile/{uid} is now correct (browse declared at line 3241 before the {uid} catch-all at 3268). Regression test added: test_profile_browse_route_not_shadowed.",
+    "server.py is now 3411 lines and growing — split into routers (auth, profile, builds, social, sheets, ai, agent) before adding more features. Maintenance and merge-conflict risk is real.",
+    "ADMIN_EMAIL gating is done in many places by reading user.role == 'admin' on the backend, but the frontend trusts user.role from /api/auth/me. That's fine; just confirm no admin-only endpoint depends on the frontend hiding the nav (defense in depth).",
+    "/api/auth/login sets cookie with secure=True + samesite='lax'. With the now-aligned host (single preview URL) this works; previous iteration_1 cross-host issue is resolved.",
+    "All viewer-restricted UI panes (Curator, Inbox, Approvals, Audit) correctly hidden from the rider account — verified via Playwright."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_throttle_social.py (new)"
+  ],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "100% (viewer journey: login, default-view, nav, profile save, community, signout)"},
+  "test_credentials": "rider@throttle.test / Throttle123! (verified viewer). Admin (tylorcox2@gmail.com) skipped — Google OAuth not testable headlessly per request.",
+  "seed_data_creation": "Created several TEST_*@throttle.test viewer accounts during register/verify/lockout tests; one TEST_Build_* user_build (auto-deleted via fixture teardown). The rider profile was updated to display_name='Rider QA' by Playwright then 'Rider Test' by pytest — values are non-destructive.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend test file is /app/backend/tests/test_throttle_social.py — run with: cd /app && python -m pytest backend/tests/test_throttle_social.py -v. It covers register/verify/login/lockout, /auth/me + logout, profile CRUD, profile/browse (route-ordering regression), profile/{uid}, follow/unfollow, save+patch-public build, public listing. Build DB (Sheets) flows still REQUIRE an admin Google OAuth session and were intentionally not exercised. Two console 400/401 noise lines come from (a) /api/auth/me before login on landing and (b) /api/sheets/data with no connected sheet — both expected, not bugs.",
+  "rca of the issue": "No regression found. The previously reported /api/profile/browse 404 is fixed (route is declared at line 3241, before /api/profile/{uid} at 3268; pytest test_profile_browse_route_not_shadowed confirms 200). The viewer routing fix is in place: Dashboard.jsx line 79 sets view='community' for non-admins and only sets needsConnect when user.role==='admin' (line 57, 74-77); Playwright confirms a fresh rider login lands on Community with no ConnectSheet prompt."
+}

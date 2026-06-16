@@ -49,7 +49,7 @@ function ImageCell({ url, onOpen, onDrop, uploading }) {
       )}
       {uploading && (
         <div className="absolute inset-0 bg-black/70 flex items-center justify-center">
-          <span className="ticker mono text-[9px] text-blue-300">UP</span>
+          <span className="ticker mono text-[9px] text-[#c5ff00]">UP</span>
         </div>
       )}
     </div>
@@ -283,7 +283,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
         <>
           {Object.keys(metadata).length > 0 && (
             <div className="border-b border-zinc-800 bg-zinc-950/60 px-6 py-2 flex items-center gap-3 text-xs">
-              <ShieldCheck size={12} className="text-blue-400" />
+              <ShieldCheck size={12} className="text-[#c5ff00]" />
               <span className="data-label text-zinc-500">CONFIDENCE LEGEND</span>
               {CONFIDENCE_TIERS.map((t) => {
                 const count = Object.values(metadata).filter((m) => m.confidence === t.label).length;
@@ -318,13 +318,13 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             </thead>
             <tbody>
               {stagingRow && (
-                <tr className="bg-blue-950/20 border-b border-blue-900/40">
-                  <td className="px-3 py-2 text-blue-400 mono text-xs">NEW</td>
+                <tr className="bg-[#c5ff00]/10 border-b border-[#c5ff00]/30">
+                  <td className="px-3 py-2 text-[#c5ff00] mono text-xs">NEW</td>
                   {data.headers.map((h, j) => (
                     <td key={j} className="px-1 py-1 border-r border-zinc-900">
                       <input
                         data-testid={`new-row-input-${j}`}
-                        className="w-full bg-zinc-900 border border-zinc-800 px-2 py-1.5 text-sm mono outline-none focus:border-blue-500"
+                        className="w-full bg-zinc-900 border border-zinc-800 px-2 py-1.5 text-sm mono outline-none focus:border-[#c5ff00]"
                         value={newRow[j] ?? ""}
                         onChange={(e) => {
                           const next = [...newRow];
@@ -336,7 +336,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                   ))}
                   <td className="px-2">
                     <div className="flex gap-1">
-                      <button onClick={stageNewRow} className="px-2 py-1 bg-blue-600 hover:bg-blue-500 rounded-sm text-xs" data-testid="confirm-new-row-btn">
+                      <button onClick={stageNewRow} className="px-2 py-1 bg-[#c5ff00] hover:bg-[#d4ff3a] rounded-sm text-xs" data-testid="confirm-new-row-btn">
                         Stage
                       </button>
                       <button onClick={() => setStagingRow(false)} className="px-2 py-1 border border-zinc-700 hover:bg-zinc-800 rounded-sm text-xs">
@@ -386,10 +386,10 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                                   if (e.key === "Enter") stageEdit();
                                   if (e.key === "Escape") setEditing(null);
                                 }}
-                                className="flex-1 bg-zinc-900 border border-blue-500 px-2 py-1 text-xs mono outline-none"
+                                className="flex-1 bg-zinc-900 border border-[#c5ff00] px-2 py-1 text-xs mono outline-none"
                                 data-testid={`edit-input-${i}-${j}`}
                               />
-                              <button onClick={stageEdit} className="text-blue-400 hover:text-white" data-testid={`save-cell-${i}-${j}`}>
+                              <button onClick={stageEdit} className="text-[#c5ff00] hover:text-white" data-testid={`save-cell-${i}-${j}`}>
                                 <FloppyDisk size={14} />
                               </button>
                               <button onClick={() => setEditing(null)} className="text-zinc-500 hover:text-white">
@@ -431,7 +431,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                                 size={11}
                                 className="opacity-0 group-hover:opacity-60 text-zinc-500"
                               />
-                              {isBusy && <span className="ticker mono text-xs text-blue-400 ml-2">SAVING</span>}
+                              {isBusy && <span className="ticker mono text-xs text-[#c5ff00] ml-2">SAVING</span>}
                             </div>
                           )}
                         </td>
@@ -513,7 +513,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             target="_blank"
             rel="noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-6 left-1/2 -translate-x-1/2 mono text-xs text-blue-300 hover:text-blue-200 underline px-3 py-1 bg-zinc-900/80 border border-zinc-700 rounded-sm"
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 mono text-xs text-[#c5ff00] hover:text-[#d4ff3a] underline px-3 py-1 bg-zinc-900/80 border border-zinc-700 rounded-sm"
           >
             open original ↗
           </a>
@@ -584,7 +584,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
               value={extraQuery}
               onChange={(e) => setExtraQuery(e.target.value)}
               placeholder="e.g. ARC 8350 connecting rod specifications"
-              className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+              className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm"
               data-testid="research-extra-query-input"
             />
             <div className="text-[10px] text-zinc-600 mt-1">
@@ -605,7 +605,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
                       setUrls(next);
                     }}
                     placeholder="https://arcracing.com/products/..."
-                    className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+                    className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm"
                     data-testid={`research-url-input-${i}`}
                   />
                   {urls.length > 1 && (
@@ -618,7 +618,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
               {urls.length < 5 && (
                 <button
                   onClick={() => setUrls([...urls, ""])}
-                  className="text-xs text-blue-400 hover:text-blue-300 mono"
+                  className="text-xs text-[#c5ff00] hover:text-[#d4ff3a] mono"
                   data-testid="research-add-url-btn"
                 >
                   + add another url
@@ -657,7 +657,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
                       <div key={i}>
                         <span className="text-zinc-500">{s.column}:</span>{" "}
                         <span className="text-zinc-300">{s.old || "(empty)"}</span> →{" "}
-                        <span className="text-blue-300">{s.new}</span>
+                        <span className="text-[#c5ff00]">{s.new}</span>
                       </div>
                     ))}
                   </div>
@@ -668,7 +668,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
                   <div className="data-label text-zinc-500 mb-2">SOURCES USED · {result.sources_used.length}</div>
                   <div className="space-y-1">
                     {result.sources_used.map((s, i) => (
-                      <a key={i} href={s.url} target="_blank" rel="noreferrer" className="block text-xs text-blue-400 hover:text-blue-300 truncate mono">
+                      <a key={i} href={s.url} target="_blank" rel="noreferrer" className="block text-xs text-[#c5ff00] hover:text-[#d4ff3a] truncate mono">
                         [{s.tier?.toUpperCase()}] {s.title || s.url}
                       </a>
                     ))}
@@ -677,7 +677,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
               )}
               <button
                 onClick={() => { onStaged(); }}
-                className="w-full bg-blue-600 hover:bg-blue-500 text-white py-2.5 rounded-sm font-medium"
+                className="w-full bg-[#c5ff00] hover:bg-[#d4ff3a] text-black py-2.5 rounded-sm font-medium"
                 data-testid="research-modal-done-btn"
               >
                 Done — open Approval Queue

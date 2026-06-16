@@ -47,7 +47,7 @@ export default function ConfidenceHeatmap() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <ShieldCheck size={20} weight="fill" className="text-blue-400" />
+        <ShieldCheck size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">CONFIDENCE HEAT-MAP</div>
           <div className="text-xl font-bold tracking-tight">Database trust at a glance</div>

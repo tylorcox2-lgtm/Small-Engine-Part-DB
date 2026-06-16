@@ -30,9 +30,9 @@ export default function SuggestionBox() {
       <button
         data-testid="open-suggestion-btn"
         onClick={() => setOpen(true)}
-        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 px-4 py-2.5 bg-zinc-900 border border-zinc-700 hover:border-blue-500 text-zinc-200 rounded-sm shadow-2xl text-sm transition-colors"
+        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 px-4 py-2.5 bg-zinc-900 border border-zinc-700 hover:border-[#c5ff00] text-zinc-200 rounded-sm shadow-2xl text-sm transition-colors"
       >
-        <ChatTeardropDots size={16} weight="fill" className="text-blue-400" />
+        <ChatTeardropDots size={16} weight="fill" className="text-[#c5ff00]" />
         Send feedback
       </button>
     );
@@ -41,7 +41,7 @@ export default function SuggestionBox() {
   return (
     <div className="fixed bottom-4 right-4 z-40 w-[360px] bg-zinc-950 border border-zinc-700 rounded-sm shadow-2xl">
       <div className="px-4 py-3 border-b border-zinc-800 flex items-center gap-2">
-        <ChatTeardropDots size={16} weight="fill" className="text-blue-400" />
+        <ChatTeardropDots size={16} weight="fill" className="text-[#c5ff00]" />
         <div className="data-label text-zinc-400 flex-1">SUGGESTION · MAX 500 CHARS</div>
         <button onClick={() => setOpen(false)} className="text-zinc-500 hover:text-white" data-testid="close-suggestion-btn">
           <X size={14} />
@@ -60,7 +60,7 @@ export default function SuggestionBox() {
             onChange={(e) => setText(e.target.value.slice(0, 500))}
             placeholder="Spotted something wrong, missing, or have an idea? Tell us…"
             rows={4}
-            className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm outline-none rounded-sm resize-none"
+            className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm outline-none rounded-sm resize-none"
           />
           <div className="flex items-center justify-between text-xs mono text-zinc-500">
             <span>{text.length} / 500</span>
@@ -70,7 +70,7 @@ export default function SuggestionBox() {
             data-testid="submit-suggestion-btn"
             onClick={submit}
             disabled={sending || !text.trim()}
-            className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white py-2 rounded-sm text-sm font-medium inline-flex items-center justify-center gap-2"
+            className="w-full bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black py-2 rounded-sm text-sm font-medium inline-flex items-center justify-center gap-2"
           >
             <PaperPlaneRight size={14} weight="fill" />
             {sending ? <span className="ticker mono">SENDING…</span> : "Send to admin"}

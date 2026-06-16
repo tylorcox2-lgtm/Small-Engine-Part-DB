@@ -3238,6 +3238,33 @@ async def profile_update(payload: ProfileIn, user: dict = Depends(current_user))
     return {"ok": True}
 
 
+@app.get("/api/profile/browse")
+async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
+    docs = (
+        await db.profiles.find({}, {"_id": 0})
+        .sort("updated_at", -1)
+        .to_list(limit)
+    )
+    out = []
+    for p in docs:
+        u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "name": 1, "picture": 1, "role": 1})
+        if not u:
+            continue
+        followers = await db.follows.count_documents({"following_id": p["user_id"]})
+        out.append({
+            "user_id": p["user_id"],
+            "display_name": p.get("display_name") or u.get("name"),
+            "avatar_url": p.get("avatar_url") or u.get("picture"),
+            "bio": p.get("bio"),
+            "city": p.get("city"),
+            "skill_level": p.get("skill_level"),
+            "engine_types": p.get("engine_types", [])[:3],
+            "vehicles": p.get("vehicles", []),
+            "followers_count": followers,
+        })
+    return {"items": out}
+
+
 @app.get("/api/profile/{uid}")
 async def profile_public(uid: str, user: dict = Depends(current_user)):
     p = await db.profiles.find_one({"user_id": uid}, {"_id": 0}) or {}
@@ -3272,33 +3299,6 @@ async def profile_public(uid: str, user: dict = Depends(current_user)):
         "public_builds_count": builds_count,
         "joined_at": u.get("created_at"),
     }
-
-
-@app.get("/api/profile/browse")
-async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
-    docs = (
-        await db.profiles.find({}, {"_id": 0})
-        .sort("updated_at", -1)
-        .to_list(limit)
-    )
-    out = []
-    for p in docs:
-        u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "name": 1, "picture": 1, "role": 1})
-        if not u:
-            continue
-        followers = await db.follows.count_documents({"following_id": p["user_id"]})
-        out.append({
-            "user_id": p["user_id"],
-            "display_name": p.get("display_name") or u.get("name"),
-            "avatar_url": p.get("avatar_url") or u.get("picture"),
-            "bio": p.get("bio"),
-            "city": p.get("city"),
-            "skill_level": p.get("skill_level"),
-            "engine_types": p.get("engine_types", [])[:3],
-            "vehicles": p.get("vehicles", []),
-            "followers_count": followers,
-        })
-    return {"items": out}
 
 
 @app.post("/api/follow/{uid}")

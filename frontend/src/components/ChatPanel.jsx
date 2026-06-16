@@ -82,7 +82,7 @@ export default function ChatPanel({ currentTab, onChange }) {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3">
-        <ChatCircleDots size={20} weight="fill" className="text-blue-400" />
+        <ChatCircleDots size={20} weight="fill" className="text-[#c5ff00]" />
         <div className="flex-1 min-w-0">
           <div className="data-label text-zinc-500">
             {mode === "architect" ? "ARCHITECT MODE · DATABASE COMMANDS" : "ENGINEERING ASSISTANT"}
@@ -97,7 +97,7 @@ export default function ChatPanel({ currentTab, onChange }) {
             data-testid="mode-chat-btn"
             onClick={() => { setMode("chat"); setPendingPlan(null); }}
             className={`px-3 py-1.5 text-xs mono uppercase flex items-center gap-1.5 transition-colors ${
-              mode === "chat" ? "bg-blue-600 text-white" : "bg-zinc-950 text-zinc-400 hover:bg-zinc-900"
+              mode === "chat" ? "bg-[#c5ff00] text-black" : "bg-zinc-950 text-zinc-400 hover:bg-zinc-900"
             }`}
           >
             <Compass size={12} weight={mode === "chat" ? "fill" : "regular"} /> Ask
@@ -141,7 +141,7 @@ export default function ChatPanel({ currentTab, onChange }) {
                     mode === "architect" ? "border-emerald-900/50 hover:border-emerald-700" : "border-zinc-800 hover:border-zinc-600"
                   }`}
                 >
-                  <Sparkle size={12} className={`inline-block mr-2 ${mode === "architect" ? "text-emerald-400" : "text-blue-400"}`} weight="fill" />
+                  <Sparkle size={12} className={`inline-block mr-2 ${mode === "architect" ? "text-emerald-400" : "text-[#c5ff00]"}`} weight="fill" />
                   {s}
                 </button>
               ))}
@@ -156,7 +156,7 @@ export default function ChatPanel({ currentTab, onChange }) {
                 m.role === "user"
                   ? m.mode === "architect"
                     ? "bg-emerald-600 border-emerald-500 text-white"
-                    : "bg-blue-600 border-blue-500 text-white"
+                    : "bg-[#c5ff00] border-[#c5ff00] text-black"
                   : m.error
                   ? "bg-red-950/40 border-red-900 text-red-300"
                   : "bg-zinc-950 border-zinc-800 text-zinc-100"
@@ -179,7 +179,7 @@ export default function ChatPanel({ currentTab, onChange }) {
         {sending && (
           <div className="flex justify-start">
             <div className="px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-sm">
-              <span className={`ticker mono text-sm ${mode === "architect" ? "text-emerald-300" : "text-blue-300"}`}>
+              <span className={`ticker mono text-sm ${mode === "architect" ? "text-emerald-300" : "text-[#c5ff00]"}`}>
                 {mode === "architect" ? "PLANNING…" : "THINKING…"}
               </span>
             </div>
@@ -204,7 +204,7 @@ export default function ChatPanel({ currentTab, onChange }) {
               ? "Tell the agent what to build or change…"
               : "Ask the engineering agent…"}
             rows={1}
-            className={`flex-1 resize-none bg-zinc-900 border focus:border-blue-500 px-3 py-2.5 rounded-sm text-sm outline-none mono ${
+            className={`flex-1 resize-none bg-zinc-900 border focus:border-[#c5ff00] px-3 py-2.5 rounded-sm text-sm outline-none mono ${
               mode === "architect" ? "border-emerald-900/50 focus:border-emerald-500" : "border-zinc-800"
             }`}
           />
@@ -213,7 +213,7 @@ export default function ChatPanel({ currentTab, onChange }) {
             onClick={() => send()}
             disabled={sending || !input.trim()}
             className={`disabled:opacity-50 px-3 py-2.5 rounded-sm transition-colors ${
-              mode === "architect" ? "bg-emerald-600 hover:bg-emerald-500" : "bg-blue-600 hover:bg-blue-500"
+              mode === "architect" ? "bg-emerald-600 hover:bg-emerald-500" : "bg-[#c5ff00] hover:bg-[#d4ff3a]"
             }`}
           >
             <PaperPlaneRight size={18} weight="fill" />
