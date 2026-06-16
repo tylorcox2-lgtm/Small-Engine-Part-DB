@@ -37,7 +37,7 @@ export default function Landing() {
       } else {
         await api.passwordLogin({ email, password });
         await refresh();
-        window.location.href = "/dashboard";
+        window.location.href = "/";
       }
     } catch (e) { setErr(formatError(e?.response?.data?.detail)); }
     finally { setLoading(false); }
@@ -63,6 +63,7 @@ export default function Landing() {
             </div>
           </div>
           <div className="hidden sm:flex items-center gap-3 text-xs">
+            <a href="/" data-testid="browse-guest-link" className="mono text-[11px] px-3 py-1.5 border border-zinc-700 hover:border-[#c5ff00] hover:text-[#c5ff00] transition-colors" style={{ color: "#9ca0a4" }}>← browse without an account</a>
             <span className="data-label" style={{ color: "#5b6064" }}>V 0.2</span>
             <span className="h-3 w-px bg-zinc-700" />
             <span className="data-label flex items-center gap-1.5">

@@ -252,20 +252,35 @@ async def current_user(request: Request) -> dict:
     return user
 
 
+async def optional_user(request: Request) -> Optional[dict]:
+    """Like current_user, but returns None for anonymous visitors instead of raising.
+    Used by public read endpoints so guests can browse without an account."""
+    uid = read_session(request.cookies.get(SESSION_COOKIE))
+    if not uid:
+        return None
+    user = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not user:
+        return None
+    if not user.get("role"):
+        user["role"] = "admin" if (user.get("email", "").lower() == ADMIN_EMAIL) else "viewer"
+        await db.users.update_one({"user_id": uid}, {"$set": {"role": user["role"]}})
+    return user
+
+
 async def require_admin(user: dict = Depends(current_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
     return user
 
 
-async def data_owner_id(user: dict) -> str:
-    """For read endpoints, viewers see the admin's connected data."""
-    if user.get("role") == "admin":
+async def data_owner_id(user: Optional[dict]) -> str:
+    """For read endpoints, viewers and anonymous guests see the admin's connected data."""
+    if user and user.get("role") == "admin":
         return user["user_id"]
     admin = await db.users.find_one({"email": ADMIN_EMAIL}, {"_id": 0, "user_id": 1})
     if admin:
         return admin["user_id"]
-    return user["user_id"]
+    return user["user_id"] if user else ""
 
 
 # ---- Google OAuth helpers ----
@@ -501,21 +516,22 @@ async def connect_sheet(payload: ConnectSheetIn, user: dict = Depends(require_ad
 
 
 @app.get("/api/sheets/tabs")
-async def list_tabs(user: dict = Depends(current_user)):
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+async def list_tabs(user: Optional[dict] = Depends(optional_user)):
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
     return {"spreadsheet_id": sheet["spreadsheet_id"], "title": sheet["title"], "tabs": sheet.get("tabs", [])}
 
 
 @app.get("/api/sheets/data")
-async def get_tab_data(tab: str = Query(...), user: dict = Depends(current_user)):
+async def get_tab_data(tab: str = Query(...), user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
-    # Viewers: use cached data only (no Google API call) since we have admin's creds, not theirs
-    if user.get("role") != "admin":
+    # Viewers & guests: use cached data only (no Google API call) since we have admin's creds, not theirs
+    if not (user and user.get("role") == "admin"):
         cache = await db.sheet_cache.find_one({"user_id": owner_id, "tab": tab}, {"_id": 0})
         if cache:
             return {"name": tab, "headers": cache["headers"], "rows": cache["rows"], "row_count": len(cache["rows"])}
@@ -1239,7 +1255,7 @@ def _find_tab(tabs: list[dict], keywords: list[str]) -> Optional[str]:
 
 
 @app.get("/api/parts/options")
-async def parts_options(user: dict = Depends(current_user)):
+async def parts_options(user: Optional[dict] = Depends(optional_user)):
     """Return dropdown options for each build-lab slot, sourced from the connected sheet."""
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
@@ -1259,8 +1275,8 @@ async def parts_options(user: dict = Depends(current_user)):
         )
         if not cache:
             try:
-                # Viewers can't refresh from Google — only use cache
-                if user.get("role") != "admin":
+                # Viewers & guests can't refresh from Google — only use cache
+                if not (user and user.get("role") == "admin"):
                     cache = {"headers": [], "rows": []}
                 else:
                     creds = await get_user_creds(user)
@@ -2659,7 +2675,7 @@ async def record_cell_metadata(
 
 
 @app.get("/api/sheets/cell_metadata")
-async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_user)):
+async def get_cell_metadata(tab: str = Query(...), user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     docs = (
         await db.cell_metadata.find(
@@ -2671,7 +2687,7 @@ async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_
 
 
 @app.get("/api/sheets/confidence_heatmap")
-async def confidence_heatmap(user: dict = Depends(current_user)):
+async def confidence_heatmap(user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
@@ -2848,7 +2864,7 @@ async def build_compatibility_matrix(user: dict = Depends(require_admin)):
 
 
 @app.get("/api/compatibility/matrix")
-async def get_compatibility_matrix(user: dict = Depends(current_user)):
+async def get_compatibility_matrix(user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     doc = await db.compatibility_matrix.find_one({"user_id": owner_id}, {"_id": 0, "user_id": 0})
     if not doc:
@@ -3239,7 +3255,7 @@ async def profile_update(payload: ProfileIn, user: dict = Depends(current_user))
 
 
 @app.get("/api/profile/browse")
-async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
+async def profile_browse(limit: int = 50, user: Optional[dict] = Depends(optional_user)):
     docs = (
         await db.profiles.find({}, {"_id": 0})
         .sort("updated_at", -1)
@@ -3266,14 +3282,14 @@ async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
 
 
 @app.get("/api/profile/{uid}")
-async def profile_public(uid: str, user: dict = Depends(current_user)):
+async def profile_public(uid: str, user: Optional[dict] = Depends(optional_user)):
     p = await db.profiles.find_one({"user_id": uid}, {"_id": 0}) or {}
     u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0, "token": 0, "verification_token": 0})
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     followers = await db.follows.count_documents({"following_id": uid})
     following = await db.follows.count_documents({"follower_id": uid})
-    is_following = await db.follows.find_one(
+    is_following = bool(user) and await db.follows.find_one(
         {"follower_id": user["user_id"], "following_id": uid}
     ) is not None
     builds_count = await db.user_builds.count_documents({"user_id": uid, "public": True})
@@ -3345,7 +3361,7 @@ async def patch_user_build(bid: str, payload: PublishBuildIn, user: dict = Depen
 
 
 @app.get("/api/builds/public")
-async def builds_public(limit: int = 30, user: dict = Depends(current_user)):
+async def builds_public(limit: int = 30, user: Optional[dict] = Depends(optional_user)):
     docs = (
         await db.user_builds.find({"public": True}, {"_id": 0})
         .sort("created_at", -1)
@@ -3368,17 +3384,18 @@ async def builds_public(limit: int = 30, user: dict = Depends(current_user)):
 
 
 @app.get("/api/builds/{bid}")
-async def build_public_get(bid: str, user: dict = Depends(current_user)):
+async def build_public_get(bid: str, user: Optional[dict] = Depends(optional_user)):
     b = await db.user_builds.find_one({"id": bid}, {"_id": 0})
     if not b:
         raise HTTPException(status_code=404, detail="Build not found")
-    if not b.get("public") and b.get("user_id") != user["user_id"]:
+    viewer_id = user["user_id"] if user else None
+    if not b.get("public") and b.get("user_id") != viewer_id:
         raise HTTPException(status_code=403, detail="Build is private")
     u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "picture": 1})
     p = await db.profiles.find_one({"user_id": b["user_id"]}, {"_id": 0, "display_name": 1, "avatar_url": 1})
     return {
         **b,
-        "is_owner": b.get("user_id") == user["user_id"],
+        "is_owner": b.get("user_id") == viewer_id,
         "author": {
             "user_id": b["user_id"],
             "display_name": (p or {}).get("display_name") or (u or {}).get("name") or "anon",
@@ -3388,9 +3405,9 @@ async def build_public_get(bid: str, user: dict = Depends(current_user)):
 
 
 @app.get("/api/users/{uid}/builds")
-async def user_builds_public(uid: str, user: dict = Depends(current_user)):
+async def user_builds_public(uid: str, user: Optional[dict] = Depends(optional_user)):
     q = {"user_id": uid}
-    if uid != user["user_id"]:
+    if not user or uid != user["user_id"]:
         q["public"] = True
     docs = await db.user_builds.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
     return {"items": docs}

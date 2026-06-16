@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { GitFork, Sparkle, Warning, CheckCircle, Lightning, CaretDown } from "@phosphor-icons/react";
 
 const SLOTS = [
@@ -31,7 +32,7 @@ const RELIABILITY_CLS = {
   "race-only": "border-red-500/50 text-red-300",
 };
 
-export default function BuildConfigurator() {
+export default function BuildConfigurator({ onRequireLogin }) {
   const [spec, setSpec] = useState({});
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -145,7 +146,7 @@ export default function BuildConfigurator() {
           )}
           {result && (
             <>
-              <SaveBuildBar spec={spec} notes={notes} result={result} />
+              <SaveBuildBar spec={spec} notes={notes} result={result} onRequireLogin={onRequireLogin} />
               <div className="grid grid-cols-2 gap-3">
                 <Stat label="HP" value={result.estimated_hp} />
                 <Stat label="TORQUE" value={result.estimated_torque} />
@@ -270,7 +271,8 @@ function Stat({ label, value, pillCls }) {
   );
 }
 
-function SaveBuildBar({ spec, notes, result }) {
+function SaveBuildBar({ spec, notes, result, onRequireLogin }) {
+  const { user } = useAuth();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [makePublic, setMakePublic] = useState(true);
@@ -278,6 +280,7 @@ function SaveBuildBar({ spec, notes, result }) {
   const [saved, setSaved] = useState(null);
 
   const save = async () => {
+    if (!user) { onRequireLogin?.(); return; }
     if (!name.trim()) return;
     setSaving(true);
     try {
@@ -298,6 +301,17 @@ function SaveBuildBar({ spec, notes, result }) {
   if (saved) return (
     <div className="border border-emerald-700 bg-emerald-950/30 text-emerald-200 px-4 py-3 rounded-sm text-sm" data-testid="build-saved-banner">
       ✓ Saved! {makePublic ? "Published to community. " : ""}<span className="mono text-xs">id: {saved}</span>
+    </div>
+  );
+
+  if (!user) return (
+    <div className="border border-[#c5ff00]/40 bg-[#c5ff00]/[0.06] p-4 rounded-sm text-center" data-testid="save-build-guest-prompt">
+      <div className="data-label text-zinc-500 mb-1">SAVE THIS BUILD</div>
+      <p className="text-sm text-zinc-300 mb-3">Sign in to save this build and publish it to the community.</p>
+      <button onClick={() => onRequireLogin?.()} data-testid="save-build-signin-btn"
+        className="inline-flex items-center justify-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] text-black font-bold px-5 py-2 rounded-sm text-sm transition-colors">
+        Sign in to save
+      </button>
     </div>
   );
 

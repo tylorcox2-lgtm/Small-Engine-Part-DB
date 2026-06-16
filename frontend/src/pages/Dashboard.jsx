@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut } from "@phosphor-icons/react";
+import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut, SignIn } from "@phosphor-icons/react";
 import SheetViewer from "@/components/SheetViewer";
 import AuditPanel from "@/components/AuditPanel";
 import ChatPanel from "@/components/ChatPanel";
@@ -14,14 +15,17 @@ import AdminInbox from "@/components/AdminInbox";
 import SuggestionBox from "@/components/SuggestionBox";
 import RatingPopup from "@/components/RatingPopup";
 import ConnectSheet from "@/components/ConnectSheet";
+import AssistantTeaser from "@/components/AssistantTeaser";
 import { ProfileEditor, CommunityBrowse, PublicProfileView } from "@/components/Social";
 import ThrottleLinkLogo from "@/components/Logo";
 import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users } from "@phosphor-icons/react";
 
+// viewer: visible to logged-in standard users (and guests unless requiresAuth)
+// requiresAuth: hidden from anonymous guests
 const VIEWS_ALL = {
   data: { label: "Build DB", icon: Database, viewer: true },
   community: { label: "Community", icon: Users, viewer: true },
-  profile: { label: "My Profile", icon: User, viewer: true },
+  profile: { label: "My Profile", icon: User, viewer: true, requiresAuth: true },
   heatmap: { label: "Confidence", icon: ShieldCheck, viewer: true },
   compat: { label: "Compatibility", icon: Graph, viewer: true },
   build: { label: "Build Lab", icon: GitFork, viewer: true },
@@ -33,16 +37,21 @@ const VIEWS_ALL = {
 };
 
 export default function Dashboard() {
-  const { user, signOut, refresh } = useAuth();
+  const { user, loading, signOut, refresh } = useAuth();
+  const navigate = useNavigate();
   const [tabs, setTabs] = useState([]);
   const [activeTab, setActiveTab] = useState(null);
-  const [view, setView] = useState("data");
+  const [view, setView] = useState("community");
   const [viewingProfile, setViewingProfile] = useState(null);
   const [search, setSearch] = useState("");
   const [loadingTabs, setLoadingTabs] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(false);
   const [sheetTitle, setSheetTitle] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
+
+  const isAdmin = user?.role === "admin";
+  const isGuest = !user;
+  const goLogin = () => navigate("/login");
 
   const loadTabs = async () => {
     setLoadingTabs(true);
@@ -53,7 +62,7 @@ export default function Dashboard() {
       if (!activeTab && (t.tabs || []).length) setActiveTab(t.tabs[0].name);
       setNeedsConnect(false);
     } catch (e) {
-      // Only the admin is ever asked to connect a sheet. Viewers just see an empty Build DB.
+      // Only the admin is ever asked to connect a sheet. Viewers/guests just see an empty Build DB.
       if (e?.response?.status === 400 && user?.role === "admin") setNeedsConnect(true);
     } finally {
       setLoadingTabs(false);
@@ -70,18 +79,19 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (!user) return;
-    if (user.role === "admin") {
+    if (loading) return;
+    if (user?.role === "admin") {
+      setView("data");
       if (user.sheet_id) loadTabs();
       else setNeedsConnect(true);
+      loadPending();
     } else {
-      // Standard users default to the Community feed and never see the sheet connect flow.
+      // Standard users and guests default to the Community feed; the Build DB is read-only.
       setView("community");
       loadTabs();
     }
-    loadPending();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.user_id]);
+  }, [user?.user_id, loading]);
 
   const filteredTabs = useMemo(() => {
     if (!search) return tabs;
@@ -89,10 +99,23 @@ export default function Dashboard() {
     return tabs.filter((t) => t.name.toLowerCase().includes(s));
   }, [tabs, search]);
 
-  const isAdmin = user?.role === "admin";
   const VIEWS = useMemo(() => {
-    return Object.fromEntries(Object.entries(VIEWS_ALL).filter(([_, v]) => isAdmin || v.viewer));
-  }, [isAdmin]);
+    return Object.fromEntries(
+      Object.entries(VIEWS_ALL).filter(([_, v]) => {
+        if (!isAdmin && !v.viewer) return false; // admin-only panes
+        if (isGuest && v.requiresAuth) return false; // login-gated panes
+        return true;
+      })
+    );
+  }, [isAdmin, isGuest]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#08090a] text-zinc-500 flex items-center justify-center mono">
+        <span className="ticker">LOADING…</span>
+      </div>
+    );
+  }
 
   if (needsConnect) {
     return (
@@ -192,31 +215,43 @@ export default function Dashboard() {
           ))}
         </div>
 
-        <div className="border-t border-zinc-800 p-3 flex items-center gap-3">
-          {user?.picture ? (
-            <img src={user.picture} alt="" className="h-7 w-7 rounded-sm border border-zinc-800" />
+        <div className="border-t border-zinc-800 p-3">
+          {isGuest ? (
+            <button
+              data-testid="sidebar-signin-btn"
+              onClick={goLogin}
+              className="w-full inline-flex items-center justify-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] text-black font-bold text-sm py-2.5 rounded-sm transition-colors"
+            >
+              <SignIn size={16} weight="bold" /> Sign in / Create account
+            </button>
           ) : (
-            <div className="h-7 w-7 rounded-sm bg-zinc-800" />
-          )}
-          <div className="flex-1 min-w-0 text-xs">
-            <div className="truncate text-zinc-200 flex items-center gap-1.5">
-              {user?.name || user?.email?.split("@")[0]}
-              {isAdmin && (
-                <span title="Admin" className="inline-flex items-center gap-1 text-[9px] mono px-1 py-0.5 rounded-sm bg-amber-500/20 border border-amber-500/40 text-amber-300">
-                  <Crown size={8} weight="fill" /> ADMIN
-                </span>
+            <div className="flex items-center gap-3">
+              {user?.picture ? (
+                <img src={user.picture} alt="" className="h-7 w-7 rounded-sm border border-zinc-800" />
+              ) : (
+                <div className="h-7 w-7 rounded-sm bg-zinc-800" />
               )}
+              <div className="flex-1 min-w-0 text-xs">
+                <div className="truncate text-zinc-200 flex items-center gap-1.5">
+                  {user?.name || user?.email?.split("@")[0]}
+                  {isAdmin && (
+                    <span title="Admin" className="inline-flex items-center gap-1 text-[9px] mono px-1 py-0.5 rounded-sm bg-amber-500/20 border border-amber-500/40 text-amber-300">
+                      <Crown size={8} weight="fill" /> ADMIN
+                    </span>
+                  )}
+                </div>
+                <div className="truncate text-zinc-500 mono">{user?.email}</div>
+              </div>
+              <button
+                data-testid="signout-btn"
+                onClick={signOut}
+                className="text-zinc-500 hover:text-red-400 transition-colors"
+                title="Sign out"
+              >
+                <SignOut size={16} />
+              </button>
             </div>
-            <div className="truncate text-zinc-500 mono">{user?.email}</div>
-          </div>
-          <button
-            data-testid="signout-btn"
-            onClick={signOut}
-            className="text-zinc-500 hover:text-red-400 transition-colors"
-            title="Sign out"
-          >
-            <SignOut size={16} />
-          </button>
+          )}
         </div>
       </aside>
 
@@ -236,13 +271,13 @@ export default function Dashboard() {
             onApprovalCreated={loadPending}
           />
         )}
-        {view === "build" && <BuildConfigurator />}
+        {view === "build" && <BuildConfigurator onRequireLogin={goLogin} />}
         {view === "community" && (
           viewingProfile
-            ? <PublicProfileView uid={viewingProfile} onBack={() => setViewingProfile(null)} />
+            ? <PublicProfileView uid={viewingProfile} onBack={() => setViewingProfile(null)} onRequireLogin={goLogin} />
             : <CommunityBrowse onOpenProfile={(uid) => setViewingProfile(uid)} />
         )}
-        {view === "profile" && <ProfileEditor />}
+        {view === "profile" && (user ? <ProfileEditor /> : <AssistantTeaser variant="profile" onSignIn={goLogin} />)}
         {view === "curator" && isAdmin && <CuratorAgent tabs={tabs} onApprovalCreated={loadPending} />}
         {view === "heatmap" && <ConfidenceHeatmap />}
         {view === "compat" && <CompatibilityMatrix />}
@@ -252,7 +287,11 @@ export default function Dashboard() {
             onChange={loadPending}
           />
         )}
-        {view === "chat" && <ChatPanel currentTab={activeTab} onChange={async () => { await loadTabs(); await loadPending(); }} />}
+        {view === "chat" && (
+          user
+            ? <ChatPanel currentTab={activeTab} onChange={async () => { await loadTabs(); await loadPending(); }} />
+            : <AssistantTeaser variant="chat" onSignIn={goLogin} />
+        )}
         {view === "data" && !activeTab && (
           <div className="flex-1 flex items-center justify-center text-zinc-500">
             <div className="text-center">
@@ -262,8 +301,8 @@ export default function Dashboard() {
           </div>
         )}
       </main>
-      <SuggestionBox />
-      <RatingPopup />
+      {!isGuest && <SuggestionBox />}
+      {!isGuest && <RatingPopup />}
     </div>
   );
 }

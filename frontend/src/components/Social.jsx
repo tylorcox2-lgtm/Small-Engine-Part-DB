@@ -177,7 +177,8 @@ function BuilderCard({ p, onOpen }) {
   );
 }
 
-export function PublicProfileView({ uid, onBack }) {
+export function PublicProfileView({ uid, onBack, onRequireLogin }) {
+  const { user } = useAuth();
   const [p, setP] = useState(null);
   const [builds, setBuilds] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -189,6 +190,7 @@ export function PublicProfileView({ uid, onBack }) {
   useEffect(() => { load(); }, [uid]);
 
   const toggleFollow = async () => {
+    if (!user) { onRequireLogin?.(); return; }
     setBusy(true);
     try {
       if (p.is_following) await api.unfollow(uid); else await api.follow(uid);
