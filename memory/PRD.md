@@ -61,8 +61,27 @@
 
 ## CHANGELOG
 
-### 2026-06-01 — Theme consistency + viewer routing + route-ordering fix (validated)
-- **Rebrand recolor completed:** Converted ALL interior components (Dashboard, Social, Build Lab, Sheet Viewer, Chat, Audit, Curator, Compatibility, Confidence, etc.) from the old blue palette to the neon-green/black/grey/yellow "Throttle Link" aesthetic. No leftover blue accents (DOM color audit confirmed).
+### 2026-06-01 — Guest mode + code-review batch (backend #2–#7, UI #9–#11)
+- **Guest access (no account required):** entire app is browsable without login. Guests land on Community; can browse Build DB (22 tabs), Community, Confidence, Compatibility, Build Lab (compose + estimate). Login gated only for: save/publish builds, My Profile, follow, AI Assistant chat. Backend: new `optional_user` dependency + `data_owner_id(None)->admin`; ~12 GET endpoints made public; writes stay on `current_user`. Routing: `/`=app, `/login`=auth, `/dashboard`->`/`. Sidebar shows "Sign in" for guests. AI Assistant shows a login-gated teaser with example Q&A cards (`AssistantTeaser.jsx`).
+- **#2 AI viewer context:** `ai_chat` now uses `data_owner_id` so logged-in viewers get the admin's Build DB context.
+- **#3 Multi-turn chat memory:** `LlmChat` was stateless per request; now replays persisted session history via `initial_messages`. Verified (assistant recalls prior turn).
+- **#4 Security:** removed `verify_link_dev` leak from `POST /api/auth/register` response (prevented registering+self-verifying someone else's email). Tests updated to read token from DB.
+- **#5 Security:** brute-force lockout now keyed on email+client IP (was email-only → account-lockout DoS).
+- **#6 CORS:** default origin now `FRONTEND_URL` instead of `"*"` (wildcard+credentials is invalid; matters at deploy).
+- **#7 Data-integrity:** `PUT /api/profile/me` uses `exclude_unset` so partial updates don't clobber list fields.
+- **#9 UI:** Build Lab shows guests a "Sign in to save & publish" hint upfront.
+- **#10 UI:** Architect mode toggle hidden from non-admins (was 403 on use).
+- **#11 UI:** replaced 5 native `alert()` calls with `sonner` toasts; `<Toaster>` mounted in `App.js`.
+- **Tests:** `test_throttle_social.py` (35 incl. guest_access) all pass. No regressions.
+
+### KNOWN / DEFERRED (from analysis, not yet done)
+- **#1 Google OAuth** `redirect_uri_mismatch` — USER must add the current preview callback URL in Google Cloud Console (config, not code).
+- **#8** Uploads stored on local container disk (ephemeral) — move to object storage when needed.
+- **#12** Chat history not restored across reloads (new sessionId each mount).
+- **#13** ~12 strict-lint cosmetic warnings (do not break CRA build).
+- **#14** `server.py` (~3,450 lines) monolith — split into routers before Phase 2 (high-risk refactor).
+
+### 2026-06-01 — Theme consistency + viewer routing + route-ordering fix (validated)- **Rebrand recolor completed:** Converted ALL interior components (Dashboard, Social, Build Lab, Sheet Viewer, Chat, Audit, Curator, Compatibility, Confidence, etc.) from the old blue palette to the neon-green/black/grey/yellow "Throttle Link" aesthetic. No leftover blue accents (DOM color audit confirmed).
 - **Sidebar branding:** Replaced generic blue engine icon with the custom `ThrottleLinkLogo` SVG; brand name now neon.
 - **Viewer routing fix:** Standard (viewer) users now default to the **Community** view and never see the admin "Connect Your Sheet" screen (`needsConnect` only triggers for admins). `Dashboard.jsx`.
 - **Backend route-ordering bug fixed:** `/api/profile/browse` was being shadowed by `/api/profile/{uid}` (returned 404). Moved `browse` route declaration above the `{uid}` catch-all. Regression test added.

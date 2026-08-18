@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { toast } from "sonner";
 import { GitFork, Sparkle, Warning, CheckCircle, Lightning, CaretDown } from "@phosphor-icons/react";
 
 const SLOTS = [
@@ -33,6 +34,7 @@ const RELIABILITY_CLS = {
 };
 
 export default function BuildConfigurator({ onRequireLogin }) {
+  const { user } = useAuth();
   const [spec, setSpec] = useState({});
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -137,6 +139,12 @@ export default function BuildConfigurator({ onRequireLogin }) {
             <div className="border border-zinc-800 bg-zinc-950 p-8 rounded-sm text-center text-zinc-500">
               <Lightning size={36} className="mx-auto mb-3 text-zinc-700" />
               <div className="data-label text-zinc-600">PICK PARTS AND HIT ESTIMATE</div>
+              {!user && (
+                <button onClick={() => onRequireLogin?.()} data-testid="buildlab-guest-hint"
+                  className="mt-4 inline-flex items-center gap-2 text-xs mono px-3 py-1.5 border border-[#c5ff00]/40 text-[#c5ff00] hover:bg-[#c5ff00]/10 rounded-sm transition-colors">
+                  Sign in to save & publish your builds
+                </button>
+              )}
             </div>
           )}
           {loading && (
@@ -294,7 +302,7 @@ function SaveBuildBar({ spec, notes, result, onRequireLogin }) {
       setTimeout(() => setSaved(null), 4000);
       setName(""); setDescription("");
     } catch (e) {
-      alert(e?.response?.data?.detail || "Save failed");
+      toast.error(e?.response?.data?.detail || "Save failed");
     } finally { setSaving(false); }
   };
 

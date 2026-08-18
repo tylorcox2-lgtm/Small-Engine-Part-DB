@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { toast } from "sonner";
 import { Globe, Plus, Trash, Lightning, Star, Storefront, Wrench, ChatsCircle, Spinner } from "@phosphor-icons/react";
 
 const TIERS = [
@@ -73,7 +74,7 @@ export default function TrustedSources() {
     try {
       const r = await api.seedDefaultSources();
       await load();
-      alert(`Added ${r.inserted} default trusted sources.`);
+      toast.success(`Added ${r.inserted} default trusted sources.`);
     } catch (e) {
       setError(e?.response?.data?.detail || "Seed failed");
     } finally {

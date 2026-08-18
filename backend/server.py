@@ -53,7 +53,8 @@ FRONTEND_URL = os.environ["FRONTEND_URL"]
 SESSION_SECRET = os.environ["SESSION_SECRET"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 DEFAULT_SHEET_ID = os.environ.get("DEFAULT_SHEET_ID", "")
-CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*").split(",")
+_cors_env = os.environ.get("CORS_ORIGINS", "").strip()
+CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [FRONTEND_URL]
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip().lower()
 
@@ -651,11 +652,12 @@ def _col_letter(idx: int) -> str:
 
 
 # ---- AI helpers ----
-def _make_chat(session_id: str, system_message: str) -> LlmChat:
+def _make_chat(session_id: str, system_message: str, initial_messages=None) -> LlmChat:
     return LlmChat(
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
         system_message=system_message,
+        initial_messages=initial_messages,
     ).with_model(*CLAUDE_MODEL)
 
 
@@ -695,11 +697,12 @@ def _condense(headers: list[str], rows: list[list[str]], max_rows: int = 80) -> 
 @app.post("/api/ai/chat", response_model=ChatMessageOut)
 async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
     session_id = payload.session_id or str(uuid.uuid4())
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     context_block = ""
     if payload.context and payload.context.get("tab"):
         cache = await db.sheet_cache.find_one(
-            {"user_id": user["user_id"], "tab": payload.context["tab"]}, {"_id": 0}
+            {"user_id": owner_id, "tab": payload.context["tab"]}, {"_id": 0}
         )
         if cache:
             context_block = f"\n\nCurrent tab '{payload.context['tab']}' (cached snapshot):\n" + _condense(
@@ -712,7 +715,22 @@ async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
     if context_block:
         system += context_block
 
-    chat = _make_chat(session_id, system)
+    # Replay this session's prior turns so the assistant keeps multi-turn memory.
+    prior = (
+        await db.chat_messages.find(
+            {"session_id": session_id, "user_id": user["user_id"]},
+            {"_id": 0, "role": 1, "content": 1},
+        )
+        .sort("created_at", 1)
+        .to_list(40)
+    )
+    history = [{"role": "system", "content": system}] + [
+        {"role": m["role"], "content": m["content"]}
+        for m in prior
+        if m.get("role") in ("user", "assistant") and m.get("content")
+    ]
+
+    chat = _make_chat(session_id, system, initial_messages=history)
     # Persist user message
     await db.chat_messages.insert_one(
         {
@@ -2950,19 +2968,21 @@ async def auth_register(payload: RegisterIn):
         "ok": True,
         "email": email,
         "needs_verification": True,
-        "verify_link_dev": verify_link,  # remove when email-send is wired
-        "message": "Account created. Check the verification link (currently shown to admin in their inbox).",
+        "message": "Account created. Please verify your email to sign in.",
     }
 
 
 @app.post("/api/auth/login")
-async def auth_password_login(payload: LoginIn):
+async def auth_password_login(payload: LoginIn, request: Request):
     email = payload.email.strip().lower()
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password_hash"):
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    # Brute force protection — simple per-email tracking
-    key = f"login:{email}"
+    # Brute force protection — keyed on email + client IP so an attacker on a
+    # different network cannot lock out the legitimate user by guessing their email.
+    fwd = request.headers.get("x-forwarded-for", "")
+    client_ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
+    key = f"login:{email}:{client_ip}"
     attempt = await db.login_attempts.find_one({"key": key})
     if attempt:
         last_at = parse_iso(attempt.get("last_at", iso(now_utc() - timedelta(hours=1))))
@@ -3241,7 +3261,9 @@ async def profile_me(user: dict = Depends(current_user)):
 
 @app.put("/api/profile/me")
 async def profile_update(payload: ProfileIn, user: dict = Depends(current_user)):
-    doc = payload.model_dump(exclude_none=False)
+    # Only persist fields the client actually sent, so a partial update never
+    # clobbers existing list/dict fields with empty defaults.
+    doc = payload.model_dump(exclude_unset=True)
     doc["user_id"] = user["user_id"]
     doc["updated_at"] = iso(now_utc())
     await db.profiles.update_one(

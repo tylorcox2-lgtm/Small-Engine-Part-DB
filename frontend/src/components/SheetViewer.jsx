@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { toast } from "sonner";
 import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon, ShieldCheck } from "@phosphor-icons/react";
 import DynoChart from "@/components/DynoChart";
 import { confidenceStyle, CONFIDENCE_TIERS } from "@/lib/confidence";
@@ -239,9 +240,9 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                 const r = await api.findImages({ tab: tabName, max_rows: 25, only_empty: true });
                 onCreateApproval?.();
                 await load();
-                alert(`${r.summary}\nImage column: ${r.image_column}`);
+                toast.success(r.summary, { description: `Image column: ${r.image_column}` });
               } catch (e) {
-                alert(e?.response?.data?.detail || "Find images failed");
+                toast.error(e?.response?.data?.detail || "Find images failed");
               } finally {
                 setFindingImages(false);
               }
@@ -416,7 +417,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                                   });
                                   onCreateApproval?.();
                                 } catch (e) {
-                                  alert(e?.response?.data?.detail || "Upload failed");
+                                  toast.error(e?.response?.data?.detail || "Upload failed");
                                 } finally {
                                   setUploadingCell(null);
                                 }

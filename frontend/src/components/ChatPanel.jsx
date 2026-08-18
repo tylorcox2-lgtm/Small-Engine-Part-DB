@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { PaperPlaneRight, ChatCircleDots, Sparkle, Compass, Wrench, CheckCircle, X } from "@phosphor-icons/react";
 
 const SUGGESTIONS_CHAT = [
@@ -18,6 +19,8 @@ const SUGGESTIONS_ARCHITECT = [
 ];
 
 export default function ChatPanel({ currentTab, onChange }) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [mode, setMode] = useState("chat"); // chat | architect
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -92,7 +95,7 @@ export default function ChatPanel({ currentTab, onChange }) {
             {currentTab && mode === "chat" && <span className="text-zinc-500 text-base"> · ctx: {currentTab}</span>}
           </div>
         </div>
-        <div className="flex items-center border border-zinc-800 rounded-sm overflow-hidden">
+        <div className={`flex items-center border border-zinc-800 rounded-sm overflow-hidden ${isAdmin ? "" : "hidden"}`}>
           <button
             data-testid="mode-chat-btn"
             onClick={() => { setMode("chat"); setPendingPlan(null); }}

@@ -30,6 +30,29 @@ RIDER_EMAIL = "rider@throttle.test"
 RIDER_PASS = "Throttle123!"
 
 
+def _mongo_db():
+    """Connect to the app DB to read verification tokens (register no longer
+    leaks them in the response — a security fix — so tests fetch them here)."""
+    from pymongo import MongoClient
+    mongo_url = db_name = None
+    with open("/app/backend/.env") as f:
+        for ln in f:
+            if ln.startswith("MONGO_URL="):
+                mongo_url = ln.split("=", 1)[1].strip().strip('"')
+            elif ln.startswith("DB_NAME="):
+                db_name = ln.split("=", 1)[1].strip().strip('"')
+    return MongoClient(mongo_url)[db_name]
+
+
+def _verify_email(session, email):
+    """Look up the account's verification token in Mongo and hit /auth/verify."""
+    doc = _mongo_db().users.find_one({"email": email.lower()})
+    token = (doc or {}).get("verification_token")
+    assert token, f"no verification_token for {email}"
+    vr = session.get(f"{BASE_URL}/api/auth/verify", params={"token": token}, allow_redirects=False)
+    assert vr.status_code in (302, 307), f"verify should redirect, got {vr.status_code}"
+
+
 # ---------- session helpers ----------
 def _sess():
     s = requests.Session()
@@ -62,11 +85,8 @@ def second_user():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["needs_verification"] is True
-    # Verify using verify_link_dev returned for tests
-    verify_link = body["verify_link_dev"]
-    token = verify_link.split("token=")[-1]
-    vr = s.get(f"{BASE_URL}/api/auth/verify", params={"token": token}, allow_redirects=False)
-    assert vr.status_code in (302, 307), f"verify should redirect, got {vr.status_code}"
+    # Verify by reading the token from the DB (no longer leaked in the response)
+    _verify_email(s, email)
     # login
     lr = s.post(f"{BASE_URL}/api/auth/login", json={"email": email, "password": pw})
     assert lr.status_code == 200, lr.text
