@@ -61,6 +61,13 @@
 
 ## CHANGELOG
 
+### 2026-06-01 — Responsive layout (phone + desktop)
+- **Mobile-friendly Dashboard:** the fixed `w-72` sidebar (which previously ate the whole phone screen and pushed content off-screen) is now a slide-in **drawer** on screens `<lg`, with a hamburger top app bar (logo + Sign in), a dimmed backdrop, and a close (X) button. Selecting a nav item or tab auto-closes the drawer. Desktop (`lg+`) is unchanged — sidebar stays static/visible, top bar hidden.
+- Main content gets `pt-14 lg:pt-0` to clear the fixed mobile bar; `min-w-0` prevents overflow. Verified across Community, Build Lab, Build DB, and the login page on a 390px phone and 1920px desktop.
+- Interior grids already carry responsive breakpoints; SheetViewer table scrolls inside `overflow-auto`. New data-testids: `sidebar-toggle`, `sidebar-close`, `sidebar-backdrop`, `topbar-signin-btn`.
+
+## CHANGELOG (earlier)
+
 ### 2026-06-01 — Guest mode + code-review batch (backend #2–#7, UI #9–#11)
 - **Guest access (no account required):** entire app is browsable without login. Guests land on Community; can browse Build DB (22 tabs), Community, Confidence, Compatibility, Build Lab (compose + estimate). Login gated only for: save/publish builds, My Profile, follow, AI Assistant chat. Backend: new `optional_user` dependency + `data_owner_id(None)->admin`; ~12 GET endpoints made public; writes stay on `current_user`. Routing: `/`=app, `/login`=auth, `/dashboard`->`/`. Sidebar shows "Sign in" for guests. AI Assistant shows a login-gated teaser with example Q&A cards (`AssistantTeaser.jsx`).
 - **#2 AI viewer context:** `ai_chat` now uses `data_owner_id` so logged-in viewers get the admin's Build DB context.

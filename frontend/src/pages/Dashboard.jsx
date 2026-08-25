@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut, SignIn } from "@phosphor-icons/react";
+import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut, SignIn, List, X } from "@phosphor-icons/react";
 import SheetViewer from "@/components/SheetViewer";
 import AuditPanel from "@/components/AuditPanel";
 import ChatPanel from "@/components/ChatPanel";
@@ -48,6 +48,7 @@ export default function Dashboard() {
   const [needsConnect, setNeedsConnect] = useState(false);
   const [sheetTitle, setSheetTitle] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const isAdmin = user?.role === "admin";
   const isGuest = !user;
@@ -131,14 +132,37 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-[#09090b] text-[#f8fafc] flex">
-      {/* Sidebar */}
-      <aside className="w-72 border-r border-zinc-800 bg-zinc-950 flex flex-col" data-testid="sidebar">
+      {/* Mobile top app bar */}
+      <div className="lg:hidden fixed top-0 inset-x-0 z-30 h-14 bg-zinc-950 border-b border-zinc-800 flex items-center gap-3 px-4">
+        <button data-testid="sidebar-toggle" onClick={() => setSidebarOpen(true)} className="text-zinc-300 hover:text-[#c5ff00] transition-colors" aria-label="Open menu">
+          <List size={22} weight="bold" />
+        </button>
+        <ThrottleLinkLogo size={26} />
+        <div className="font-black text-sm tracking-tight neon flex-1 truncate" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
+        {isGuest && (
+          <button onClick={goLogin} data-testid="topbar-signin-btn" className="text-xs font-bold bg-[#c5ff00] text-black px-3 py-1.5 rounded-sm">Sign in</button>
+        )}
+      </div>
+
+      {/* Mobile drawer backdrop */}
+      {sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)} data-testid="sidebar-backdrop" className="lg:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />
+      )}
+
+      {/* Sidebar (static on desktop, slide-in drawer on mobile) */}
+      <aside
+        className={`fixed lg:static inset-y-0 left-0 z-50 w-72 max-w-[85vw] border-r border-zinc-800 bg-zinc-950 flex flex-col transform transition-transform duration-200 ease-out ${sidebarOpen ? "translate-x-0" : "-translate-x-full"} lg:translate-x-0`}
+        data-testid="sidebar"
+      >
         <div className="px-4 py-4 border-b border-zinc-800 flex items-center gap-3">
           <ThrottleLinkLogo size={34} />
           <div className="flex-1 min-w-0">
             <div className="font-black text-sm tracking-tight neon" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
             <div className="data-label truncate text-zinc-500" style={{ fontSize: 9 }}>{sheetTitle || "Build DB"}</div>
           </div>
+          <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-zinc-500 hover:text-white transition-colors" aria-label="Close menu" data-testid="sidebar-close">
+            <X size={18} weight="bold" />
+          </button>
         </div>
 
         <nav className="px-2 py-3 border-b border-zinc-800 grid gap-0.5">
@@ -150,7 +174,7 @@ export default function Dashboard() {
               <button
                 key={key}
                 data-testid={`nav-${key}`}
-                onClick={() => setView(key)}
+                onClick={() => { setView(key); setSidebarOpen(false); }}
                 className={`flex items-center gap-3 px-3 py-2 rounded-sm text-sm transition-colors duration-150 ${
                   isActive
                     ? "bg-zinc-900 border border-zinc-700 text-white"
@@ -201,6 +225,7 @@ export default function Dashboard() {
               onClick={() => {
                 setActiveTab(t.name);
                 if (view !== "data" && view !== "audit") setView("data");
+                setSidebarOpen(false);
               }}
               className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-sm transition-colors rounded-sm mono ${
                 activeTab === t.name
@@ -256,7 +281,7 @@ export default function Dashboard() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 flex flex-col min-w-0">
+      <main className="flex-1 flex flex-col min-w-0 pt-14 lg:pt-0">
         {view === "data" && activeTab && (
           <SheetViewer
             tabName={activeTab}
