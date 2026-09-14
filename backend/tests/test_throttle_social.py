@@ -77,20 +77,16 @@ def rider():
 
 @pytest.fixture(scope="module")
 def second_user():
-    """Register + verify a second viewer to follow."""
+    """Register a second viewer to follow (registration logs in instantly now)."""
     s = _sess()
     email = f"TEST_peer_{uuid.uuid4().hex[:8]}@throttle.test"
     pw = "PeerPass123!"
     r = s.post(f"{BASE_URL}/api/auth/register", json={"email": email, "password": pw, "name": "Peer Rider"})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["needs_verification"] is True
-    # Verify by reading the token from the DB (no longer leaked in the response)
-    _verify_email(s, email)
-    # login
-    lr = s.post(f"{BASE_URL}/api/auth/login", json={"email": email, "password": pw})
-    assert lr.status_code == 200, lr.text
-    return {"session": s, "email": email, "user_id": lr.json()["user_id"]}
+    assert body["ok"] is True
+    assert "edb_session" in s.cookies, "register should set a session cookie (instant login)"
+    return {"session": s, "email": email, "user_id": body["user_id"]}
 
 
 # ---------- health ----------
@@ -103,15 +99,21 @@ class TestHealth:
 
 # ---------- auth ----------
 class TestAuth:
-    def test_login_blocked_without_verification(self):
+    def test_register_logs_in_instantly(self):
+        # Google login removed: registration creates a verified account and logs in immediately.
         s = _sess()
-        email = f"TEST_unverif_{uuid.uuid4().hex[:8]}@throttle.test"
-        pw = "Unverif123!"
+        email = f"test_instant_{uuid.uuid4().hex[:8]}@throttle.test"
+        pw = "Instant123!"
         r = s.post(f"{BASE_URL}/api/auth/register", json={"email": email, "password": pw})
-        assert r.status_code == 200
-        # login attempt without verifying
-        lr = s.post(f"{BASE_URL}/api/auth/login", json={"email": email, "password": pw})
-        assert lr.status_code == 403, f"unverified login should 403, got {lr.status_code} {lr.text}"
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is True
+        assert "edb_session" in s.cookies, "register should set a session cookie"
+        # session works right away
+        me = s.get(f"{BASE_URL}/api/auth/me")
+        assert me.status_code == 200 and me.json()["email"] == email
+        # and a fresh login also works (no verification needed)
+        lr = _sess().post(f"{BASE_URL}/api/auth/login", json={"email": email, "password": pw})
+        assert lr.status_code == 200, f"login should succeed immediately, got {lr.status_code} {lr.text}"
 
     def test_register_short_password(self):
         s = _sess()

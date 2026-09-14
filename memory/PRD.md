@@ -61,6 +61,14 @@
 
 ## CHANGELOG
 
+### 2026-06-01 — Email-only auth (Google login removed)
+- **Removed Google login:** deleted the "Continue with Google" button + OR divider from the login page; removed `GoogleLogo`/`signIn`/`googleSignIn` from `Landing.jsx`. Backend Google OAuth endpoints remain but are dormant/unused.
+- **Any-email signup, instant login:** `POST /api/auth/register` now creates an auto-verified account and sets the `edb_session` cookie immediately (no email-verification step, since no email provider is wired). Frontend register + login both `refresh()` and land on `/`.
+- **Admin email/password:** added `ADMIN_PASSWORD` env + `_seed_admin_password` startup hook that ensures the `ADMIN_EMAIL` account exists with a password, admin role, and verified — so the admin (previously Google-only) can log in with email/password. Creds in `/app/memory/test_credentials.md`.
+- **Tradeoff (accepted):** without Google OAuth the admin can no longer live-sync the Google Sheet; the Build DB serves the already-cached data (read-only).
+- **Tests:** updated `test_throttle_social.py` (register-instant-login replaces verification-gate test); all 35 pass. Verified admin login, instant register (curl + UI end-to-end).
+- **DEPLOY BLOCKER (pre-existing, #8):** admin image upload still writes to pod-local disk (`uploads/`). Fine in preview, but must move to Emergent object storage before deploying.
+
 ### 2026-06-01 — Responsive layout (phone + desktop)
 - **Mobile-friendly Dashboard:** the fixed `w-72` sidebar (which previously ate the whole phone screen and pushed content off-screen) is now a slide-in **drawer** on screens `<lg`, with a hamburger top app bar (logo + Sign in), a dimmed backdrop, and a close (X) button. Selecting a nav item or tab auto-closes the drawer. Desktop (`lg+`) is unchanged — sidebar stays static/visible, top bar hidden.
 - Main content gets `pt-14 lg:pt-0` to clear the fixed mobile bar; `min-w-0` prevents overflow. Verified across Community, Build Lab, Build DB, and the login page on a 390px phone and 1920px desktop.

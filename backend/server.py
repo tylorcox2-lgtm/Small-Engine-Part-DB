@@ -1685,6 +1685,32 @@ async def _start_scheduler():
         logger.info("Curator scheduler started")
 
 
+@app.on_event("startup")
+async def _seed_admin_password():
+    """Ensure the admin account can log in with email+password (Google login removed)."""
+    admin_pw = os.environ.get("ADMIN_PASSWORD")
+    if not admin_pw:
+        return
+    existing = await db.users.find_one({"email": ADMIN_EMAIL})
+    if not existing:
+        await db.users.insert_one({
+            "user_id": str(uuid.uuid4()),
+            "email": ADMIN_EMAIL,
+            "name": "Admin",
+            "role": "admin",
+            "auth_provider": "password",
+            "password_hash": hash_password(admin_pw),
+            "email_verified": True,
+            "created_at": iso(now_utc()),
+        })
+        logger.info("Seeded admin account %s", ADMIN_EMAIL)
+    else:
+        updates = {"role": "admin", "email_verified": True}
+        if not existing.get("password_hash") or not verify_password(admin_pw, existing["password_hash"]):
+            updates["password_hash"] = hash_password(admin_pw)
+        await db.users.update_one({"email": ADMIN_EMAIL}, {"$set": updates})
+
+
 @app.get("/api/agent/status", response_model=AgentStatus)
 async def agent_status(user: dict = Depends(current_user)):
     s = await db.curator_settings.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
@@ -2528,15 +2554,49 @@ async def architect_execute(payload: ArchitectExecuteIn, user: dict = Depends(re
     return {"plan_id": payload.plan_id, "results": results}
 
 
-# ---- File uploads (Photo Drop Zone) ----
+# ---- File uploads (Photo Drop Zone) — Emergent Object Storage ----
 from fastapi import File, UploadFile  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
-import aiofiles  # noqa: E402
+from fastapi.responses import FileResponse, Response  # noqa: E402
+import requests as _http  # noqa: E402
 
-UPLOAD_DIR = ROOT_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
+_STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+_STORAGE_URL = _STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+_STORAGE_APP = "throttle-link"
+_storage_key = None
+
+UPLOAD_DIR = ROOT_DIR / "uploads"  # legacy read-only fallback for pre-migration files
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+def _storage_init(force: bool = False) -> str:
+    global _storage_key
+    if _storage_key and not force:
+        return _storage_key
+    resp = _http.post(f"{_STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+    resp.raise_for_status()
+    _storage_key = resp.json()["storage_key"]
+    return _storage_key
+
+
+def _storage_put(path: str, data: bytes, content_type: str) -> dict:
+    key = _storage_init()
+    resp = _http.put(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key, "Content-Type": content_type}, data=data, timeout=120)
+    if resp.status_code == 404:
+        key = _storage_init(force=True)
+        resp = _http.put(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key, "Content-Type": content_type}, data=data, timeout=120)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _storage_get(path: str) -> tuple[bytes, str]:
+    key = _storage_init()
+    resp = _http.get(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    if resp.status_code == 404:
+        key = _storage_init(force=True)
+        resp = _http.get(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
 
 
 @app.post("/api/uploads/image")
@@ -2550,20 +2610,23 @@ async def upload_image(file: UploadFile = File(...), user: dict = Depends(requir
     if ext not in ("jpg", "jpeg", "png", "webp", "gif"):
         ext = file.content_type.split("/")[-1].replace("jpeg", "jpg")
     file_id = f"{uuid.uuid4()}.{ext}"
-    user_dir = UPLOAD_DIR / user["user_id"]
-    user_dir.mkdir(exist_ok=True)
-    target = user_dir / file_id
-    async with aiofiles.open(target, "wb") as f:
-        await f.write(content)
+    storage_path = f"{_STORAGE_APP}/uploads/{user['user_id']}/{file_id}"
+    try:
+        result = await asyncio.to_thread(_storage_put, storage_path, content, file.content_type)
+    except Exception as exc:
+        logger.error("Object storage upload failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Upload storage unavailable, try again")
     public_url = f"{FRONTEND_URL}/api/uploads/files/{user['user_id']}/{file_id}"
     await db.uploads.insert_one(
         {
             "user_id": user["user_id"],
             "file_id": file_id,
+            "storage_path": result.get("path", storage_path),
             "filename": file.filename,
             "content_type": file.content_type,
             "size": len(content),
             "url": public_url,
+            "is_deleted": False,
             "created_at": iso(now_utc()),
         }
     )
@@ -2572,10 +2635,17 @@ async def upload_image(file: UploadFile = File(...), user: dict = Depends(requir
 
 @app.get("/api/uploads/files/{user_dir}/{file_id}")
 async def serve_upload(user_dir: str, file_id: str):
-    path = UPLOAD_DIR / user_dir / file_id
-    if not path.exists():
+    # Public image serving (referenced from build-DB cells / build cards, viewable by guests).
+    storage_path = f"{_STORAGE_APP}/uploads/{user_dir}/{file_id}"
+    try:
+        data, content_type = await asyncio.to_thread(_storage_get, storage_path)
+        return Response(content=data, media_type=content_type)
+    except Exception:
+        # Legacy fallback: files uploaded before the object-storage migration
+        legacy = UPLOAD_DIR / user_dir / file_id
+        if legacy.exists():
+            return FileResponse(legacy)
         raise HTTPException(status_code=404, detail="Not found")
-    return FileResponse(path)
 
 
 # ---- Bulk audit (all tabs sequentially) ----
@@ -2944,7 +3014,6 @@ async def auth_register(payload: RegisterIn):
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
     role = "admin" if email == ADMIN_EMAIL else "viewer"
-    verification_token = secrets.token_urlsafe(32)
     doc = {
         "user_id": user_id,
         "email": email,
@@ -2952,24 +3021,23 @@ async def auth_register(payload: RegisterIn):
         "role": role,
         "auth_provider": "password",
         "password_hash": hash_password(payload.password),
-        "email_verified": False,
-        "verification_token": verification_token,
-        "verification_expires": iso(now_utc() + timedelta(days=2)),
+        "email_verified": True,
         "created_at": iso(now_utc()),
     }
     await db.users.insert_one(doc)
-    verify_link = f"{FRONTEND_URL}/verify?token={verification_token}"
-    logger.info("VERIFY LINK for %s: %s", email, verify_link)
-    # Stash for admin inbox
-    await db.pending_verifications.insert_one(
-        {"email": email, "link": verify_link, "created_at": iso(now_utc()), "consumed": False}
+    # No email verification step (no provider wired) — log the new user in immediately.
+    session_value = make_session_cookie(user_id)
+    response = JSONResponse({"ok": True, "user_id": user_id, "email": email, "role": role})
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_value,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=True,
+        path="/",
     )
-    return {
-        "ok": True,
-        "email": email,
-        "needs_verification": True,
-        "message": "Account created. Please verify your email to sign in.",
-    }
+    return response
 
 
 @app.post("/api/auth/login")

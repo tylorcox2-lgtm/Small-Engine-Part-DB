@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
-import { GoogleLogo, ShieldCheck, Envelope, Lock, At, UserPlus, SignIn, Warning, Lightning } from "@phosphor-icons/react";
+import { ShieldCheck, Envelope, Lock, At, UserPlus, SignIn, Warning, Lightning } from "@phosphor-icons/react";
 import Logo from "@/components/Logo";
 
 function formatError(detail) {
@@ -12,7 +12,7 @@ function formatError(detail) {
 }
 
 export default function Landing() {
-  const { signIn, refresh } = useAuth();
+  const { refresh } = useAuth();
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
@@ -31,21 +31,14 @@ export default function Landing() {
     setLoading(true); setErr(null); setSuccess(null);
     try {
       if (mode === "register") {
-        const r = await api.register({ email, password, name });
-        setSuccess(`Account created for ${r.email}. Verification link will appear in admin inbox.`);
-        setMode("login");
+        await api.register({ email, password, name });
       } else {
         await api.passwordLogin({ email, password });
-        await refresh();
-        window.location.href = "/";
       }
+      await refresh();
+      window.location.href = "/";
     } catch (e) { setErr(formatError(e?.response?.data?.detail)); }
     finally { setLoading(false); }
-  };
-
-  const googleSignIn = async () => {
-    setLoading(true);
-    try { await signIn(); } catch { setLoading(false); }
   };
 
   return (
@@ -127,18 +120,6 @@ export default function Landing() {
               {verified && <div className="mb-3 border-l-4 px-3 py-2 text-sm mono" style={{ borderColor: "#c5ff00", background: "rgba(197,255,0,0.10)", color: "#c5ff00" }}>✓ Email verified — sign in below</div>}
               {verifyError && <div className="mb-3 border-l-4 border-orange-500 bg-orange-950/30 text-orange-200 px-3 py-2 rounded-sm text-sm">Verification: {verifyError.replace(/_/g, " ")}</div>}
               {oauthError && <div className="mb-3 border-l-4 border-red-500 bg-red-950/30 text-red-300 px-3 py-2 rounded-sm text-sm">Sign-in: {oauthError.replace(/_/g, " ")}</div>}
-
-              <button data-testid="signin-google-btn" onClick={googleSignIn} disabled={loading}
-                className="w-full inline-flex items-center justify-center gap-3 px-4 py-3 bg-zinc-900 border-2 border-zinc-700 hover:border-[#c5ff00] hover:bg-zinc-800 transition-all font-bold text-white text-sm tracking-wide disabled:opacity-60">
-                <GoogleLogo size={18} weight="bold" />
-                {loading ? <span className="ticker mono">…</span> : "CONTINUE WITH GOOGLE"}
-              </button>
-
-              <div className="my-4 flex items-center gap-3">
-                <div className="flex-1 h-px bg-zinc-800" />
-                <span className="mono text-[10px] tracking-[0.3em]" style={{ color: "#5b6064" }}>OR</span>
-                <div className="flex-1 h-px bg-zinc-800" />
-              </div>
 
               <form onSubmit={submit} className="space-y-2.5">
                 {mode === "register" && (
