@@ -34,7 +34,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
-        <Toaster theme="dark" position="bottom-right" richColors closeButton />
+        <Toaster theme="dark" position="bottom-right" mobileOffset={{ bottom: 84 }} richColors closeButton />
       </AuthProvider>
     </div>
   );

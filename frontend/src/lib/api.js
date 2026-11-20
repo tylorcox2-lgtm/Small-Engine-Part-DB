@@ -76,6 +76,18 @@ export const api = {
     form.append("file", file);
     return client.post("/uploads/image", form, { headers: { "Content-Type": "multipart/form-data" } }).then((r) => r.data);
   },
+  helpUpload: (file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return client.post("/help/media", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 180000 }).then((r) => r.data);
+  },
+  helpTags: () => client.get("/help/tags").then((r) => r.data),
+  helpList: (scope, tag) => client.get("/help/posts", { params: { scope, ...(tag ? { tag } : {}) } }).then((r) => r.data),
+  helpGet: (id) => client.get(`/help/posts/${id}`).then((r) => r.data),
+  helpCreate: (payload) => client.post("/help/posts", payload, { timeout: 120000 }).then((r) => r.data),
+  helpShare: (id, shared) => client.patch(`/help/posts/${id}`, { shared }).then((r) => r.data),
+  helpDelete: (id) => client.delete(`/help/posts/${id}`).then((r) => r.data),
+  helpReply: (id, body) => client.post(`/help/posts/${id}/replies`, { body }).then((r) => r.data),
   auditAll: (payload) => client.post("/ai/audit_all", payload, { timeout: 300000 }).then((r) => r.data),
 
   cellMetadata: (tab) => client.get("/sheets/cell_metadata", { params: { tab } }).then((r) => r.data),

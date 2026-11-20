@@ -18,13 +18,17 @@ import ConnectSheet from "@/components/ConnectSheet";
 import AssistantTeaser from "@/components/AssistantTeaser";
 import { ProfileEditor, CommunityBrowse, PublicProfileView } from "@/components/Social";
 import ThrottleLinkLogo from "@/components/Logo";
-import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users } from "@phosphor-icons/react";
+import BuildHelp from "@/components/BuildHelp";
+import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users, Wrench } from "@phosphor-icons/react";
 
 // viewer: visible to logged-in standard users (and guests unless requiresAuth)
 // requiresAuth: hidden from anonymous guests
+const MOBILE_TABS = ["community", "help", "build", "chat"];
+
 const VIEWS_ALL = {
   data: { label: "Build DB", icon: Database, viewer: true },
   community: { label: "Community", icon: Users, viewer: true },
+  help: { label: "Build Help", icon: Wrench, viewer: true },
   profile: { label: "My Profile", icon: User, viewer: true, requiresAuth: true },
   heatmap: { label: "Confidence", icon: ShieldCheck, viewer: true },
   compat: { label: "Compatibility", icon: Graph, viewer: true },
@@ -281,7 +285,7 @@ export default function Dashboard() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 flex flex-col min-w-0 pt-14 lg:pt-0">
+      <main className="flex-1 flex flex-col min-w-0 pt-14 pb-16 lg:pt-0 lg:pb-0">
         {view === "data" && activeTab && (
           <SheetViewer
             tabName={activeTab}
@@ -296,6 +300,7 @@ export default function Dashboard() {
             onApprovalCreated={loadPending}
           />
         )}
+        {view === "help" && <BuildHelp key={user?.user_id || "guest"} onRequireLogin={goLogin} />}
         {view === "build" && <BuildConfigurator onRequireLogin={goLogin} />}
         {view === "community" && (
           viewingProfile
@@ -326,6 +331,20 @@ export default function Dashboard() {
           </div>
         )}
       </main>
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-zinc-950/95 backdrop-blur border-t border-zinc-800 grid grid-cols-4" style={{ paddingBottom: "env(safe-area-inset-bottom)" }} data-testid="mobile-tab-bar">
+        {MOBILE_TABS.map((key) => {
+          const v = VIEWS_ALL[key];
+          const Icon = v.icon;
+          const active = view === key;
+          return (
+            <button key={key} data-testid={`mobile-tab-${key}`} aria-current={active ? "page" : undefined} onClick={() => { setView(key); setViewingProfile(null); }}
+              className={`h-16 flex flex-col items-center justify-center gap-1 text-[10px] mono uppercase transition-colors ${active ? "text-[#c5ff00]" : "text-zinc-500 hover:text-zinc-200"}`}>
+              <Icon size={22} weight={active ? "fill" : "regular"} />
+              {v.label}
+            </button>
+          );
+        })}
+      </nav>
       {!isGuest && <SuggestionBox />}
       {!isGuest && <RatingPopup />}
     </div>

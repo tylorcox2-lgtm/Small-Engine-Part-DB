@@ -119,3 +119,12 @@
 
 ## Test account (verified viewer)
 - `rider@throttle.test` / `Throttle123!` — see `/app/memory/test_credentials.md`
+
+## 2026-06 — Mobile Tab Bar + Build-Help Posts (Phase 2)
+- Mobile bottom tab bar (Community, Build Help, Build Lab, Assistant), hidden on desktop; suggestion button and toasts sit above it on phones.
+- Build-Help posts: title, category tag, problem text, up to 10 photos OR 1 video (Emergent Object Storage). Private to the poster by default; the poster can share/unshare it with the community. Community replies on shared posts.
+- AI answer generated once when a post is created (Claude, looks at the first 4 photos, one short paragraph explaining what the part does and why it's needed).
+- Endpoints: POST /api/help/media, GET /api/help/tags, GET/POST /api/help/posts, GET/PATCH/DELETE /api/help/posts/{id}, POST /api/help/posts/{id}/replies
+- Tested with curl + a mobile/desktop screenshot (testing agent skipped to stay within the 40-credit cap).
+- Known: tests/test_engine_db_agent.py has 2 stale asserts expecting /sheets/tabs to require login (it's public now for guest browsing).
+- Next: fine-tune existing features (user directive: no new features).

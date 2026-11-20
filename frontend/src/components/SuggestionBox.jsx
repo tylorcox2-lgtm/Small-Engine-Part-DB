@@ -30,7 +30,7 @@ export default function SuggestionBox() {
       <button
         data-testid="open-suggestion-btn"
         onClick={() => setOpen(true)}
-        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 px-4 py-2.5 bg-zinc-900 border border-zinc-700 hover:border-[#c5ff00] text-zinc-200 rounded-sm shadow-2xl text-sm transition-colors"
+        className="fixed bottom-20 lg:bottom-4 right-4 z-40 inline-flex items-center gap-2 px-4 py-2.5 bg-zinc-900 border border-zinc-700 hover:border-[#c5ff00] text-zinc-200 rounded-sm shadow-2xl text-sm transition-colors"
       >
         <ChatTeardropDots size={16} weight="fill" className="text-[#c5ff00]" />
         Send feedback
@@ -39,7 +39,7 @@ export default function SuggestionBox() {
   }
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 w-[360px] bg-zinc-950 border border-zinc-700 rounded-sm shadow-2xl">
+    <div className="fixed bottom-20 lg:bottom-4 right-4 z-40 w-[360px] bg-zinc-950 border border-zinc-700 rounded-sm shadow-2xl">
       <div className="px-4 py-3 border-b border-zinc-800 flex items-center gap-2">
         <ChatTeardropDots size={16} weight="fill" className="text-[#c5ff00]" />
         <div className="data-label text-zinc-400 flex-1">SUGGESTION · MAX 500 CHARS</div>

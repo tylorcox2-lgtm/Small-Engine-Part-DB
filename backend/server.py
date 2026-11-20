@@ -3503,6 +3503,195 @@ async def user_builds_public(uid: str, user: Optional[dict] = Depends(optional_u
     return {"items": docs}
 
 
+# ---- Build-Help posts (private by default, optionally shared with community) ----
+import base64 as _b64  # noqa: E402
+from emergentintegrations.llm.chat import ImageContent  # noqa: E402
+
+HELP_TAGS = ["Engine", "Carburetor", "Clutch / Drive", "Ignition", "Exhaust", "Frame / Chassis", "Brakes", "Other"]
+ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm", "video/quicktime"}
+MAX_VIDEO_BYTES = 60 * 1024 * 1024
+HELP_AI_SYSTEM = (
+    SYSTEM_BASE + " You answer rider build-help questions for mini bikes and go-karts. Reply with ONE short "
+    "paragraph (3-5 sentences, under 110 words): explain what the relevant part(s) do and why they are chosen "
+    "or needed for this specific build, then the most likely fix or next step. Example tone: 'Billet flywheel "
+    "and rod are critical once the governor is removed because stock cast parts are not made to survive those RPMs.' "
+    "If photos are provided, refer to what you see. No lists, no headings."
+)
+
+
+class HelpPostIn(BaseModel):
+    title: str = Field(min_length=3, max_length=140)
+    body: str = Field(min_length=3, max_length=4000)
+    tag: str
+    media: list[dict] = []
+    shared: bool = False
+
+
+class HelpShareIn(BaseModel):
+    shared: bool
+
+
+class HelpReplyIn(BaseModel):
+    body: str = Field(min_length=1, max_length=2000)
+
+
+async def _author(uid: str) -> dict:
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "name": 1, "picture": 1, "email": 1})
+    p = await db.profiles.find_one({"user_id": uid}, {"_id": 0, "display_name": 1, "avatar_url": 1})
+    u = u or {}
+    return {
+        "user_id": uid,
+        "display_name": (p or {}).get("display_name") or u.get("name") or (u.get("email") or "rider").split("@")[0],
+        "avatar_url": (p or {}).get("avatar_url") or u.get("picture"),
+    }
+
+
+@app.post("/api/help/media")
+async def help_upload_media(file: UploadFile = File(...), user: dict = Depends(current_user)):
+    ctype = file.content_type or ""
+    is_video = ctype in ALLOWED_VIDEO_TYPES
+    if ctype not in ALLOWED_IMAGE_TYPES and not is_video:
+        raise HTTPException(status_code=400, detail="Only photos (jpg, png, webp, gif) or videos (mp4, webm, mov)")
+    content = await file.read()
+    limit = MAX_VIDEO_BYTES if is_video else MAX_UPLOAD_BYTES
+    if len(content) > limit:
+        raise HTTPException(status_code=400, detail=f"File exceeds {limit // (1024 * 1024)}MB limit")
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+           "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov"}[ctype]
+    file_id = f"{uuid.uuid4()}.{ext}"
+    storage_path = f"{_STORAGE_APP}/uploads/{user['user_id']}/{file_id}"
+    try:
+        await asyncio.to_thread(_storage_put, storage_path, content, ctype)
+    except Exception as exc:
+        logger.error("Help media upload failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Upload storage unavailable, try again")
+    url = f"{FRONTEND_URL}/api/uploads/files/{user['user_id']}/{file_id}"
+    await db.uploads.insert_one({
+        "user_id": user["user_id"], "file_id": file_id, "storage_path": storage_path, "filename": file.filename,
+        "content_type": ctype, "size": len(content), "url": url, "is_deleted": False, "created_at": iso(now_utc()),
+    })
+    return {"url": url, "file_id": file_id, "type": "video" if is_video else "image", "content_type": ctype}
+
+
+async def _help_ai_answer(post: dict) -> str:
+    images = []
+    for m in [m for m in post["media"] if m["type"] == "image"][:4]:
+        try:
+            data, ctype = await asyncio.to_thread(_storage_get, f"{_STORAGE_APP}/uploads/{post['user_id']}/{m['file_id']}")
+            if ctype in ("image/jpeg", "image/png", "image/webp"):
+                images.append(ImageContent(image_base64=_b64.b64encode(data).decode()))
+        except Exception as exc:
+            logger.warning("Help AI image fetch failed: %s", exc)
+    chat = _make_chat(f"help-{post['id']}", HELP_AI_SYSTEM).with_params(max_tokens=400)
+    note = " (rider also attached a video you cannot view)" if any(m["type"] == "video" for m in post["media"]) else ""
+    msg = UserMessage(
+        text=f"Category: {post['tag']}\nTitle: {post['title']}\nProblem: {post['body']}{note}",
+        file_contents=images or None,
+    )
+    return (await chat.send_message(msg)).strip()
+
+
+def _check_media(media: list[dict], uid: str) -> list[dict]:
+    clean = []
+    prefix = f"{FRONTEND_URL}/api/uploads/files/{uid}/"
+    for m in media:
+        if m.get("type") not in ("image", "video") or not str(m.get("url", "")).startswith(prefix):
+            raise HTTPException(status_code=400, detail="Invalid media")
+        clean.append({"url": m["url"], "type": m["type"], "file_id": m["url"][len(prefix):]})
+    videos = [m for m in clean if m["type"] == "video"]
+    if videos and len(clean) > 1:
+        raise HTTPException(status_code=400, detail="Attach up to 10 photos OR a single video")
+    if len(clean) > 10:
+        raise HTTPException(status_code=400, detail="Max 10 photos per post")
+    return clean
+
+
+@app.post("/api/help/posts")
+async def help_create(payload: HelpPostIn, user: dict = Depends(current_user)):
+    if payload.tag not in HELP_TAGS:
+        raise HTTPException(status_code=400, detail="Unknown category")
+    post = {
+        "id": str(uuid.uuid4()), "user_id": user["user_id"], "title": payload.title.strip(),
+        "body": payload.body.strip(), "tag": payload.tag, "media": _check_media(payload.media, user["user_id"]),
+        "shared": payload.shared, "ai_answer": None, "reply_count": 0, "created_at": iso(now_utc()),
+    }
+    try:
+        post["ai_answer"] = await _help_ai_answer(post)
+    except Exception as exc:
+        logger.error("Help AI answer failed: %s", exc)
+    await db.help_posts.insert_one(dict(post))
+    return post
+
+
+@app.get("/api/help/tags")
+async def help_tags():
+    return {"tags": HELP_TAGS}
+
+
+@app.get("/api/help/posts")
+async def help_list(scope: str = "community", tag: Optional[str] = None, user: Optional[dict] = Depends(optional_user)):
+    if scope == "mine":
+        if not user:
+            raise HTTPException(status_code=401, detail="Sign in to see your posts")
+        q: dict = {"user_id": user["user_id"]}
+    else:
+        q = {"shared": True}
+    if tag:
+        q["tag"] = tag
+    docs = await db.help_posts.find(q, {"_id": 0}).sort("created_at", -1).to_list(100)
+    for d in docs:
+        d["author"] = await _author(d["user_id"])
+    return {"items": docs}
+
+
+async def _visible_post(pid: str, user: Optional[dict]) -> dict:
+    post = await db.help_posts.find_one({"id": pid}, {"_id": 0})
+    if not post or (not post.get("shared") and (not user or user["user_id"] != post["user_id"])):
+        raise HTTPException(status_code=404, detail="Post not found")
+    return post
+
+
+@app.get("/api/help/posts/{pid}")
+async def help_get(pid: str, user: Optional[dict] = Depends(optional_user)):
+    post = await _visible_post(pid, user)
+    replies = await db.help_replies.find({"post_id": pid}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    for r in replies:
+        r["author"] = await _author(r["user_id"])
+    post["author"] = await _author(post["user_id"])
+    post["is_owner"] = bool(user and user["user_id"] == post["user_id"])
+    post["replies"] = replies
+    return post
+
+
+@app.patch("/api/help/posts/{pid}")
+async def help_share(pid: str, payload: HelpShareIn, user: dict = Depends(current_user)):
+    res = await db.help_posts.update_one({"id": pid, "user_id": user["user_id"]}, {"$set": {"shared": payload.shared}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return {"ok": True, "shared": payload.shared}
+
+
+@app.delete("/api/help/posts/{pid}")
+async def help_delete(pid: str, user: dict = Depends(current_user)):
+    q = {"id": pid} if user.get("role") == "admin" else {"id": pid, "user_id": user["user_id"]}
+    res = await db.help_posts.delete_one(q)
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Post not found")
+    await db.help_replies.delete_many({"post_id": pid})
+    return {"ok": True}
+
+
+@app.post("/api/help/posts/{pid}/replies")
+async def help_reply(pid: str, payload: HelpReplyIn, user: dict = Depends(current_user)):
+    await _visible_post(pid, user)
+    reply = {"id": str(uuid.uuid4()), "post_id": pid, "user_id": user["user_id"],
+             "body": payload.body.strip(), "created_at": iso(now_utc())}
+    await db.help_replies.insert_one(dict(reply))
+    await db.help_posts.update_one({"id": pid}, {"$inc": {"reply_count": 1}})
+    reply["author"] = await _author(user["user_id"])
+    return reply
+
+
 # ---- CORS ----
 app.add_middleware(
     CORSMiddleware,
