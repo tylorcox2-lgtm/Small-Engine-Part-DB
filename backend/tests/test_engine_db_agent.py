@@ -122,8 +122,6 @@ class TestOAuthCallback:
 
 # ---------- Protected endpoints: 401 without cookie ----------
 PROTECTED_GET = [
-    ("/sheets/tabs", {}),
-    ("/sheets/data", {"tab": "Blocks"}),
     ("/approvals", {}),
 ]
 
@@ -131,7 +129,6 @@ PROTECTED_POST = [
     ("/sheets/connect", {"spreadsheet_id_or_url": "abc"}),
     ("/sheets/write_cell", {"tab": "x", "row_index": 1, "column": "y", "value": "z"}),
     ("/sheets/append", {"tab": "x", "values": ["a"]}),
-    ("/ai/chat", {"session_id": "s", "message": "hi"}),
     ("/ai/audit", {"tab_name": "x"}),
     ("/ai/build", {"block": "GX200"}),
     ("/ai/research", {"query": "honda gx200"}),

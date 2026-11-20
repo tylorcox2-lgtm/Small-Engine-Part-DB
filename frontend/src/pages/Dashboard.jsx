@@ -300,7 +300,7 @@ export default function Dashboard() {
             onApprovalCreated={loadPending}
           />
         )}
-        {view === "help" && <BuildHelp key={user?.user_id || "guest"} onRequireLogin={goLogin} />}
+        {view === "help" && <BuildHelp key={user?.user_id || "guest"} />}
         {view === "build" && <BuildConfigurator onRequireLogin={goLogin} />}
         {view === "community" && (
           viewingProfile
@@ -318,9 +318,7 @@ export default function Dashboard() {
           />
         )}
         {view === "chat" && (
-          user
-            ? <ChatPanel currentTab={activeTab} onChange={async () => { await loadTabs(); await loadPending(); }} />
-            : <AssistantTeaser variant="chat" onSignIn={goLogin} />
+          <ChatPanel key={user?.user_id || "guest"} currentTab={activeTab} onChange={async () => { await loadTabs(); if (isAdmin) await loadPending(); }} />
         )}
         {view === "data" && !activeTab && (
           <div className="flex-1 flex items-center justify-center text-zinc-500">

@@ -128,3 +128,9 @@
 - Tested with curl + a mobile/desktop screenshot (testing agent skipped to stay within the 40-credit cap).
 - Known: tests/test_engine_db_agent.py has 2 stale asserts expecting /sheets/tabs to require login (it's public now for guest browsing).
 - Next: fine-tune existing features (user directive: no new features).
+
+## 2026-06 — Fine-tune pass
+- Build-Help AI answer: 2-3 sentences, ≤60 words (max_tokens 160). Verified 57 words.
+- Open site: account needed ONLY for saving/sharing builds (+ profile editing/following, which need an identity). Guests can use the AI Assistant (20 msgs/hr/IP), post Build-Help (always community-visible, "Guest rider", 5 posts/hr/IP), upload media (30/hr) and reply (20/hr). Limits in db.guest_usage.
+- Mobile polish: SheetViewer + Compatibility headers wrap on phones; admin-only buttons (Find images, New row, cell edit, research wand, Build matrix) hidden from non-admins.
+- Stale tests updated; backend suite 53 passed.

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { toast } from "sonner";
 import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon, ShieldCheck } from "@phosphor-icons/react";
 import DynoChart from "@/components/DynoChart";
@@ -58,6 +59,8 @@ function ImageCell({ url, onOpen, onDrop, uploading }) {
 }
 
 export default function SheetViewer({ tabName, onCreateApproval }) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -136,6 +139,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   }, [filtered, page]);
 
   const beginEdit = (row, col, value) => {
+    if (!isAdmin) return;
     setEditing({ row, col });
     setEditValue(value ?? "");
   };
@@ -196,18 +200,18 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {/* Header bar */}
-      <div className="border-b border-zinc-800 bg-zinc-950/80 px-6 py-4 flex items-center gap-4 sticky top-0 z-20">
-        <div className="min-w-0">
+      <div className="border-b border-zinc-800 bg-zinc-950/80 px-4 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center gap-3 sm:gap-4 sticky top-0 z-20">
+        <div className="min-w-0 w-full sm:w-auto">
           <div className="data-label text-zinc-500">CURRENT TAB</div>
-          <div className="text-xl font-bold tracking-tight mono text-white" style={{ fontFamily: "IBM Plex Mono" }}>
+          <div className="text-lg sm:text-xl font-bold tracking-tight mono text-white break-all" style={{ fontFamily: "IBM Plex Mono" }}>
             {tabName}
           </div>
         </div>
-        <div className="flex-1 flex items-center justify-end gap-3">
+        <div className="w-full sm:w-auto sm:flex-1 flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-3 min-w-0">
           <div className="text-xs mono text-zinc-500">
             {data ? `${filtered.length} / ${data.row_count} rows · ${data.headers.length} cols` : ""}
           </div>
-          <div className="flex items-center gap-2 border border-zinc-800 bg-zinc-900/40 px-2 py-1.5 rounded-sm w-72">
+          <div className="flex items-center gap-2 border border-zinc-800 bg-zinc-900/40 px-2 py-1.5 rounded-sm w-full sm:w-72">
             <MagnifyingGlass size={14} className="text-zinc-500" />
             <input
               data-testid="row-search-input"
@@ -232,7 +236,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             <option value="low_only">weak only</option>
             <option value="unverified">unverified only</option>
           </select>
-          <button
+          {isAdmin && <><button
             data-testid="find-images-btn"
             onClick={async () => {
               setFindingImages(true);
@@ -261,7 +265,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-700 hover:bg-zinc-800 rounded-sm text-sm transition-colors"
           >
             <Plus size={14} /> New row
-          </button>
+          </button></>}
           <button
             data-testid="reload-tab-btn"
             onClick={load}
@@ -283,7 +287,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
       ) : !data ? null : (
         <>
           {Object.keys(metadata).length > 0 && (
-            <div className="border-b border-zinc-800 bg-zinc-950/60 px-6 py-2 flex items-center gap-3 text-xs">
+            <div className="border-b border-zinc-800 bg-zinc-950/60 px-4 sm:px-6 py-2 flex flex-wrap items-center gap-3 text-xs">
               <ShieldCheck size={12} className="text-[#c5ff00]" />
               <span className="data-label text-zinc-500">CONFIDENCE LEGEND</span>
               {CONFIDENCE_TIERS.map((t) => {
@@ -428,10 +432,10 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                               <span className="truncate text-xs whitespace-pre-wrap break-words">
                                 {cell || <span className="text-zinc-700">—</span>}
                               </span>
-                              <PencilSimple
+                              {isAdmin && <PencilSimple
                                 size={11}
                                 className="opacity-0 group-hover:opacity-60 text-zinc-500"
-                              />
+                              />}
                               {isBusy && <span className="ticker mono text-xs text-[#c5ff00] ml-2">SAVING</span>}
                             </div>
                           )}
@@ -439,14 +443,14 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                       );
                     })}
                     <td className="px-2 py-1 border-r border-zinc-900 align-top">
-                      <button
+                      {isAdmin && <button
                         onClick={() => setResearchRow({ row, i, headers: data.headers })}
                         title="Deep research this row with the Curator"
                         className="text-zinc-600 hover:text-emerald-400 transition-colors"
                         data-testid={`research-row-${i}`}
                       >
                         <MagicWand size={14} weight="bold" />
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );

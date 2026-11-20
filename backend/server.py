@@ -694,8 +694,23 @@ def _condense(headers: list[str], rows: list[list[str]], max_rows: int = 80) -> 
 
 
 # ---- Chat ----
+async def _guest_limit(request: Request, kind: str, limit: int) -> None:
+    fwd = request.headers.get("x-forwarded-for", "")
+    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
+    since = iso(now_utc() - timedelta(hours=1))
+    if await db.guest_usage.count_documents({"ip": ip, "kind": kind, "ts": {"$gte": since}}) >= limit:
+        raise HTTPException(status_code=429, detail="Guest limit reached for this hour — create a free account for more")
+    await db.guest_usage.insert_one({"ip": ip, "kind": kind, "ts": iso(now_utc())})
+
+
+GUEST = {"user_id": "guest", "role": "viewer"}
+
+
 @app.post("/api/ai/chat", response_model=ChatMessageOut)
-async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
+async def ai_chat(payload: ChatMessageIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "chat", 20)
+        user = GUEST
     session_id = payload.session_id or str(uuid.uuid4())
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
@@ -766,7 +781,8 @@ async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
 
 
 @app.get("/api/ai/chat/{session_id}")
-async def chat_history(session_id: str, user: dict = Depends(current_user)):
+async def chat_history(session_id: str, user: Optional[dict] = Depends(optional_user)):
+    user = user or GUEST
     msgs = (
         await db.chat_messages.find(
             {"session_id": session_id, "user_id": user["user_id"]},
@@ -3511,9 +3527,9 @@ HELP_TAGS = ["Engine", "Carburetor", "Clutch / Drive", "Ignition", "Exhaust", "F
 ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm", "video/quicktime"}
 MAX_VIDEO_BYTES = 60 * 1024 * 1024
 HELP_AI_SYSTEM = (
-    SYSTEM_BASE + " You answer rider build-help questions for mini bikes and go-karts. Reply with ONE short "
-    "paragraph (3-5 sentences, under 110 words): explain what the relevant part(s) do and why they are chosen "
-    "or needed for this specific build, then the most likely fix or next step. Example tone: 'Billet flywheel "
+    SYSTEM_BASE + " You answer rider build-help questions for mini bikes and go-karts. Reply with ONE short, plain-English "
+    "paragraph of 2-3 sentences and NO MORE than 60 words: say what the key part does and why it is chosen "
+    "or needed for this specific build, then the single most important next step. Skip brand lists and spec ranges. Example tone: 'Billet flywheel "
     "and rod are critical once the governor is removed because stock cast parts are not made to survive those RPMs.' "
     "If photos are provided, refer to what you see. No lists, no headings."
 )
@@ -3536,6 +3552,8 @@ class HelpReplyIn(BaseModel):
 
 
 async def _author(uid: str) -> dict:
+    if uid == "guest":
+        return {"user_id": "guest", "display_name": "Guest rider", "avatar_url": None}
     u = await db.users.find_one({"user_id": uid}, {"_id": 0, "name": 1, "picture": 1, "email": 1})
     p = await db.profiles.find_one({"user_id": uid}, {"_id": 0, "display_name": 1, "avatar_url": 1})
     u = u or {}
@@ -3547,7 +3565,10 @@ async def _author(uid: str) -> dict:
 
 
 @app.post("/api/help/media")
-async def help_upload_media(file: UploadFile = File(...), user: dict = Depends(current_user)):
+async def help_upload_media(request: Request, file: UploadFile = File(...), user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "help_media", 30)
+        user = GUEST
     ctype = file.content_type or ""
     is_video = ctype in ALLOWED_VIDEO_TYPES
     if ctype not in ALLOWED_IMAGE_TYPES and not is_video:
@@ -3582,7 +3603,7 @@ async def _help_ai_answer(post: dict) -> str:
                 images.append(ImageContent(image_base64=_b64.b64encode(data).decode()))
         except Exception as exc:
             logger.warning("Help AI image fetch failed: %s", exc)
-    chat = _make_chat(f"help-{post['id']}", HELP_AI_SYSTEM).with_params(max_tokens=400)
+    chat = _make_chat(f"help-{post['id']}", HELP_AI_SYSTEM).with_params(max_tokens=160)
     note = " (rider also attached a video you cannot view)" if any(m["type"] == "video" for m in post["media"]) else ""
     msg = UserMessage(
         text=f"Category: {post['tag']}\nTitle: {post['title']}\nProblem: {post['body']}{note}",
@@ -3607,7 +3628,11 @@ def _check_media(media: list[dict], uid: str) -> list[dict]:
 
 
 @app.post("/api/help/posts")
-async def help_create(payload: HelpPostIn, user: dict = Depends(current_user)):
+async def help_create(payload: HelpPostIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "help_post", 5)
+        user = GUEST
+        payload.shared = True  # guest posts have no owner, so they are always community-visible
     if payload.tag not in HELP_TAGS:
         raise HTTPException(status_code=400, detail="Unknown category")
     post = {
@@ -3658,7 +3683,7 @@ async def help_get(pid: str, user: Optional[dict] = Depends(optional_user)):
     for r in replies:
         r["author"] = await _author(r["user_id"])
     post["author"] = await _author(post["user_id"])
-    post["is_owner"] = bool(user and user["user_id"] == post["user_id"])
+    post["is_owner"] = bool(user and post["user_id"] != "guest" and user["user_id"] == post["user_id"])
     post["replies"] = replies
     return post
 
@@ -3682,7 +3707,10 @@ async def help_delete(pid: str, user: dict = Depends(current_user)):
 
 
 @app.post("/api/help/posts/{pid}/replies")
-async def help_reply(pid: str, payload: HelpReplyIn, user: dict = Depends(current_user)):
+async def help_reply(pid: str, payload: HelpReplyIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "help_reply", 20)
+        user = GUEST
     await _visible_post(pid, user)
     reply = {"id": str(uuid.uuid4()), "post_id": pid, "user_id": user["user_id"],
              "body": payload.body.strip(), "created_at": iso(now_utc())}

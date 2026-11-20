@@ -173,9 +173,3 @@ class TestGuestGatedEndpoints:
         r = _anon().delete(f"{BASE_URL}/api/follow/{uid}")
         assert r.status_code in (401, 403), r.text
 
-    def test_ai_chat_requires_auth(self):
-        r = _anon().post(
-            f"{BASE_URL}/api/ai/chat",
-            json={"messages": [{"role": "user", "content": "hi"}]},
-        )
-        assert r.status_code in (401, 403), r.text

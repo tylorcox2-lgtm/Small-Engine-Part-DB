@@ -33,6 +33,7 @@ function AiAnswer({ text }) {
 }
 
 function NewPostForm({ tags, onCancel, onCreated }) {
+  const { user } = useAuth();
   const [form, setForm] = useState({ title: "", body: "", tag: tags[0] || "Other", shared: false });
   const [media, setMedia] = useState([]);
   const [uploading, setUploading] = useState(false);
@@ -89,10 +90,11 @@ function NewPostForm({ tags, onCancel, onCreated }) {
           </div>
         )}
       </div>
-      <label className="flex items-center gap-2 text-sm text-zinc-300">
+      {!user && <div className="text-xs text-amber-300 border border-amber-500/30 bg-amber-500/5 rounded-sm px-3 py-2" data-testid="help-guest-note">Posting as a guest — your post will be visible to the community. Create a free account to keep posts private.</div>}
+      {user && <label className="flex items-center gap-2 text-sm text-zinc-300">
         <input data-testid="help-share-checkbox" type="checkbox" checked={form.shared} onChange={(e) => setForm({ ...form, shared: e.target.checked })} className="accent-[#c5ff00]" />
         Share with the community for their opinion (otherwise only you can see it)
-      </label>
+      </label>}
       <button data-testid="help-submit-btn" disabled={saving || uploading} onClick={submit} className="w-full sm:w-auto bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-50 text-black font-bold text-sm px-5 py-2.5 rounded-sm transition-colors">
         {saving ? "Getting AI answer…" : "Post & get AI answer"}
       </button>
@@ -100,7 +102,7 @@ function NewPostForm({ tags, onCancel, onCreated }) {
   );
 }
 
-function PostDetail({ id, onBack, onRequireLogin }) {
+function PostDetail({ id, onBack }) {
   const { user } = useAuth();
   const [post, setPost] = useState(null);
   const [reply, setReply] = useState("");
@@ -117,7 +119,6 @@ function PostDetail({ id, onBack, onRequireLogin }) {
     try { await api.helpDelete(id); toast.success("Deleted"); onBack(); } catch (e) { toast.error(errMsg(e)); }
   };
   const send = async () => {
-    if (!user) return onRequireLogin();
     if (!reply.trim()) return;
     try { const r = await api.helpReply(id, reply); setPost({ ...post, replies: [...post.replies, r] }); setReply(""); } catch (e) { toast.error(errMsg(e)); }
   };
@@ -156,7 +157,7 @@ function PostDetail({ id, onBack, onRequireLogin }) {
             </div>
           ))}
           <div className="flex gap-2">
-            <input data-testid="help-reply-input" value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder={user ? "Share your advice…" : "Sign in to answer"} className="flex-1 bg-zinc-900/60 border border-zinc-800 focus:border-[#c5ff00] outline-none rounded-sm px-3 py-2 text-sm" />
+            <input data-testid="help-reply-input" value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder={user ? "Share your advice…" : "Share your advice (as guest)…"} className="flex-1 bg-zinc-900/60 border border-zinc-800 focus:border-[#c5ff00] outline-none rounded-sm px-3 py-2 text-sm" />
             <button data-testid="help-reply-send" onClick={send} className="bg-[#c5ff00] text-black px-3 rounded-sm"><PaperPlaneRight size={16} weight="fill" /></button>
           </div>
         </div>
@@ -182,7 +183,7 @@ function PostCard({ p, onOpen }) {
   );
 }
 
-export default function BuildHelp({ onRequireLogin }) {
+export default function BuildHelp() {
   const { user } = useAuth();
   const [scope, setScope] = useState(user ? "mine" : "community");
   const [tags, setTags] = useState([]);
@@ -197,7 +198,7 @@ export default function BuildHelp({ onRequireLogin }) {
   }, [scope, tag, mode.name]);
 
   if (mode.name === "new") return <NewPostForm tags={tags} onCancel={() => setMode({ name: "list" })} onCreated={(id) => setMode({ name: "detail", id })} />;
-  if (mode.name === "detail") return <PostDetail id={mode.id} onBack={() => setMode({ name: "list" })} onRequireLogin={onRequireLogin} />;
+  if (mode.name === "detail") return <PostDetail id={mode.id} onBack={() => setMode({ name: "list" })} />;
 
   const tabBtn = (k, label) => (
     <button data-testid={`help-scope-${k}`} onClick={() => setScope(k)} className={`px-3 py-1.5 text-xs mono uppercase ${scope === k ? "bg-[#c5ff00] text-black" : "text-zinc-400"}`}>{label}</button>
@@ -210,7 +211,7 @@ export default function BuildHelp({ onRequireLogin }) {
           <div className="data-label text-zinc-500">BUILD HELP</div>
           <div className="text-xl font-bold tracking-tight">Problems & answers</div>
         </div>
-        <button data-testid="help-new-btn" onClick={() => (user ? setMode({ name: "new" }) : onRequireLogin())} className="inline-flex items-center gap-1.5 bg-[#c5ff00] hover:bg-[#d4ff3a] text-black font-bold text-sm px-3 py-2 rounded-sm transition-colors">
+        <button data-testid="help-new-btn" onClick={() => setMode({ name: "new" })} className="inline-flex items-center gap-1.5 bg-[#c5ff00] hover:bg-[#d4ff3a] text-black font-bold text-sm px-3 py-2 rounded-sm transition-colors">
           <Plus size={14} weight="bold" /> Ask for help
         </button>
       </div>
