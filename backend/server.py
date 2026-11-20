@@ -53,7 +53,8 @@ FRONTEND_URL = os.environ["FRONTEND_URL"]
 SESSION_SECRET = os.environ["SESSION_SECRET"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 DEFAULT_SHEET_ID = os.environ.get("DEFAULT_SHEET_ID", "")
-CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*").split(",")
+_cors_env = os.environ.get("CORS_ORIGINS", "").strip()
+CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [FRONTEND_URL]
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip().lower()
 
@@ -252,20 +253,35 @@ async def current_user(request: Request) -> dict:
     return user
 
 
+async def optional_user(request: Request) -> Optional[dict]:
+    """Like current_user, but returns None for anonymous visitors instead of raising.
+    Used by public read endpoints so guests can browse without an account."""
+    uid = read_session(request.cookies.get(SESSION_COOKIE))
+    if not uid:
+        return None
+    user = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not user:
+        return None
+    if not user.get("role"):
+        user["role"] = "admin" if (user.get("email", "").lower() == ADMIN_EMAIL) else "viewer"
+        await db.users.update_one({"user_id": uid}, {"$set": {"role": user["role"]}})
+    return user
+
+
 async def require_admin(user: dict = Depends(current_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
     return user
 
 
-async def data_owner_id(user: dict) -> str:
-    """For read endpoints, viewers see the admin's connected data."""
-    if user.get("role") == "admin":
+async def data_owner_id(user: Optional[dict]) -> str:
+    """For read endpoints, viewers and anonymous guests see the admin's connected data."""
+    if user and user.get("role") == "admin":
         return user["user_id"]
     admin = await db.users.find_one({"email": ADMIN_EMAIL}, {"_id": 0, "user_id": 1})
     if admin:
         return admin["user_id"]
-    return user["user_id"]
+    return user["user_id"] if user else ""
 
 
 # ---- Google OAuth helpers ----
@@ -501,21 +517,22 @@ async def connect_sheet(payload: ConnectSheetIn, user: dict = Depends(require_ad
 
 
 @app.get("/api/sheets/tabs")
-async def list_tabs(user: dict = Depends(current_user)):
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+async def list_tabs(user: Optional[dict] = Depends(optional_user)):
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
     return {"spreadsheet_id": sheet["spreadsheet_id"], "title": sheet["title"], "tabs": sheet.get("tabs", [])}
 
 
 @app.get("/api/sheets/data")
-async def get_tab_data(tab: str = Query(...), user: dict = Depends(current_user)):
+async def get_tab_data(tab: str = Query(...), user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
         raise HTTPException(status_code=400, detail="No sheet connected")
-    # Viewers: use cached data only (no Google API call) since we have admin's creds, not theirs
-    if user.get("role") != "admin":
+    # Viewers & guests: use cached data only (no Google API call) since we have admin's creds, not theirs
+    if not (user and user.get("role") == "admin"):
         cache = await db.sheet_cache.find_one({"user_id": owner_id, "tab": tab}, {"_id": 0})
         if cache:
             return {"name": tab, "headers": cache["headers"], "rows": cache["rows"], "row_count": len(cache["rows"])}
@@ -635,11 +652,12 @@ def _col_letter(idx: int) -> str:
 
 
 # ---- AI helpers ----
-def _make_chat(session_id: str, system_message: str) -> LlmChat:
+def _make_chat(session_id: str, system_message: str, initial_messages=None) -> LlmChat:
     return LlmChat(
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
         system_message=system_message,
+        initial_messages=initial_messages,
     ).with_model(*CLAUDE_MODEL)
 
 
@@ -676,14 +694,30 @@ def _condense(headers: list[str], rows: list[list[str]], max_rows: int = 80) -> 
 
 
 # ---- Chat ----
+async def _guest_limit(request: Request, kind: str, limit: int) -> None:
+    fwd = request.headers.get("x-forwarded-for", "")
+    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
+    since = iso(now_utc() - timedelta(hours=1))
+    if await db.guest_usage.count_documents({"ip": ip, "kind": kind, "ts": {"$gte": since}}) >= limit:
+        raise HTTPException(status_code=429, detail="Guest limit reached for this hour — create a free account for more")
+    await db.guest_usage.insert_one({"ip": ip, "kind": kind, "ts": iso(now_utc())})
+
+
+GUEST = {"user_id": "guest", "role": "viewer"}
+
+
 @app.post("/api/ai/chat", response_model=ChatMessageOut)
-async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
+async def ai_chat(payload: ChatMessageIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "chat", 20)
+        user = GUEST
     session_id = payload.session_id or str(uuid.uuid4())
-    sheet = await db.user_sheets.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     context_block = ""
     if payload.context and payload.context.get("tab"):
         cache = await db.sheet_cache.find_one(
-            {"user_id": user["user_id"], "tab": payload.context["tab"]}, {"_id": 0}
+            {"user_id": owner_id, "tab": payload.context["tab"]}, {"_id": 0}
         )
         if cache:
             context_block = f"\n\nCurrent tab '{payload.context['tab']}' (cached snapshot):\n" + _condense(
@@ -696,7 +730,22 @@ async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
     if context_block:
         system += context_block
 
-    chat = _make_chat(session_id, system)
+    # Replay this session's prior turns so the assistant keeps multi-turn memory.
+    prior = (
+        await db.chat_messages.find(
+            {"session_id": session_id, "user_id": user["user_id"]},
+            {"_id": 0, "role": 1, "content": 1},
+        )
+        .sort("created_at", 1)
+        .to_list(40)
+    )
+    history = [{"role": "system", "content": system}] + [
+        {"role": m["role"], "content": m["content"]}
+        for m in prior
+        if m.get("role") in ("user", "assistant") and m.get("content")
+    ]
+
+    chat = _make_chat(session_id, system, initial_messages=history)
     # Persist user message
     await db.chat_messages.insert_one(
         {
@@ -732,7 +781,8 @@ async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
 
 
 @app.get("/api/ai/chat/{session_id}")
-async def chat_history(session_id: str, user: dict = Depends(current_user)):
+async def chat_history(session_id: str, user: Optional[dict] = Depends(optional_user)):
+    user = user or GUEST
     msgs = (
         await db.chat_messages.find(
             {"session_id": session_id, "user_id": user["user_id"]},
@@ -1239,7 +1289,7 @@ def _find_tab(tabs: list[dict], keywords: list[str]) -> Optional[str]:
 
 
 @app.get("/api/parts/options")
-async def parts_options(user: dict = Depends(current_user)):
+async def parts_options(user: Optional[dict] = Depends(optional_user)):
     """Return dropdown options for each build-lab slot, sourced from the connected sheet."""
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
@@ -1259,8 +1309,8 @@ async def parts_options(user: dict = Depends(current_user)):
         )
         if not cache:
             try:
-                # Viewers can't refresh from Google — only use cache
-                if user.get("role") != "admin":
+                # Viewers & guests can't refresh from Google — only use cache
+                if not (user and user.get("role") == "admin"):
                     cache = {"headers": [], "rows": []}
                 else:
                     creds = await get_user_creds(user)
@@ -1649,6 +1699,32 @@ async def _start_scheduler():
         scheduler.add_job(_scheduled_curator_tick, "interval", minutes=1, id="curator_tick", replace_existing=True)
         scheduler.start()
         logger.info("Curator scheduler started")
+
+
+@app.on_event("startup")
+async def _seed_admin_password():
+    """Ensure the admin account can log in with email+password (Google login removed)."""
+    admin_pw = os.environ.get("ADMIN_PASSWORD")
+    if not admin_pw:
+        return
+    existing = await db.users.find_one({"email": ADMIN_EMAIL})
+    if not existing:
+        await db.users.insert_one({
+            "user_id": str(uuid.uuid4()),
+            "email": ADMIN_EMAIL,
+            "name": "Admin",
+            "role": "admin",
+            "auth_provider": "password",
+            "password_hash": hash_password(admin_pw),
+            "email_verified": True,
+            "created_at": iso(now_utc()),
+        })
+        logger.info("Seeded admin account %s", ADMIN_EMAIL)
+    else:
+        updates = {"role": "admin", "email_verified": True}
+        if not existing.get("password_hash") or not verify_password(admin_pw, existing["password_hash"]):
+            updates["password_hash"] = hash_password(admin_pw)
+        await db.users.update_one({"email": ADMIN_EMAIL}, {"$set": updates})
 
 
 @app.get("/api/agent/status", response_model=AgentStatus)
@@ -2494,15 +2570,49 @@ async def architect_execute(payload: ArchitectExecuteIn, user: dict = Depends(re
     return {"plan_id": payload.plan_id, "results": results}
 
 
-# ---- File uploads (Photo Drop Zone) ----
+# ---- File uploads (Photo Drop Zone) — Emergent Object Storage ----
 from fastapi import File, UploadFile  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
-import aiofiles  # noqa: E402
+from fastapi.responses import FileResponse, Response  # noqa: E402
+import requests as _http  # noqa: E402
 
-UPLOAD_DIR = ROOT_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
+_STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+_STORAGE_URL = _STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+_STORAGE_APP = "throttle-link"
+_storage_key = None
+
+UPLOAD_DIR = ROOT_DIR / "uploads"  # legacy read-only fallback for pre-migration files
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+def _storage_init(force: bool = False) -> str:
+    global _storage_key
+    if _storage_key and not force:
+        return _storage_key
+    resp = _http.post(f"{_STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+    resp.raise_for_status()
+    _storage_key = resp.json()["storage_key"]
+    return _storage_key
+
+
+def _storage_put(path: str, data: bytes, content_type: str) -> dict:
+    key = _storage_init()
+    resp = _http.put(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key, "Content-Type": content_type}, data=data, timeout=120)
+    if resp.status_code == 404:
+        key = _storage_init(force=True)
+        resp = _http.put(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key, "Content-Type": content_type}, data=data, timeout=120)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _storage_get(path: str) -> tuple[bytes, str]:
+    key = _storage_init()
+    resp = _http.get(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    if resp.status_code == 404:
+        key = _storage_init(force=True)
+        resp = _http.get(f"{_STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
 
 
 @app.post("/api/uploads/image")
@@ -2516,20 +2626,23 @@ async def upload_image(file: UploadFile = File(...), user: dict = Depends(requir
     if ext not in ("jpg", "jpeg", "png", "webp", "gif"):
         ext = file.content_type.split("/")[-1].replace("jpeg", "jpg")
     file_id = f"{uuid.uuid4()}.{ext}"
-    user_dir = UPLOAD_DIR / user["user_id"]
-    user_dir.mkdir(exist_ok=True)
-    target = user_dir / file_id
-    async with aiofiles.open(target, "wb") as f:
-        await f.write(content)
+    storage_path = f"{_STORAGE_APP}/uploads/{user['user_id']}/{file_id}"
+    try:
+        result = await asyncio.to_thread(_storage_put, storage_path, content, file.content_type)
+    except Exception as exc:
+        logger.error("Object storage upload failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Upload storage unavailable, try again")
     public_url = f"{FRONTEND_URL}/api/uploads/files/{user['user_id']}/{file_id}"
     await db.uploads.insert_one(
         {
             "user_id": user["user_id"],
             "file_id": file_id,
+            "storage_path": result.get("path", storage_path),
             "filename": file.filename,
             "content_type": file.content_type,
             "size": len(content),
             "url": public_url,
+            "is_deleted": False,
             "created_at": iso(now_utc()),
         }
     )
@@ -2538,10 +2651,17 @@ async def upload_image(file: UploadFile = File(...), user: dict = Depends(requir
 
 @app.get("/api/uploads/files/{user_dir}/{file_id}")
 async def serve_upload(user_dir: str, file_id: str):
-    path = UPLOAD_DIR / user_dir / file_id
-    if not path.exists():
+    # Public image serving (referenced from build-DB cells / build cards, viewable by guests).
+    storage_path = f"{_STORAGE_APP}/uploads/{user_dir}/{file_id}"
+    try:
+        data, content_type = await asyncio.to_thread(_storage_get, storage_path)
+        return Response(content=data, media_type=content_type)
+    except Exception:
+        # Legacy fallback: files uploaded before the object-storage migration
+        legacy = UPLOAD_DIR / user_dir / file_id
+        if legacy.exists():
+            return FileResponse(legacy)
         raise HTTPException(status_code=404, detail="Not found")
-    return FileResponse(path)
 
 
 # ---- Bulk audit (all tabs sequentially) ----
@@ -2659,7 +2779,7 @@ async def record_cell_metadata(
 
 
 @app.get("/api/sheets/cell_metadata")
-async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_user)):
+async def get_cell_metadata(tab: str = Query(...), user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     docs = (
         await db.cell_metadata.find(
@@ -2671,7 +2791,7 @@ async def get_cell_metadata(tab: str = Query(...), user: dict = Depends(current_
 
 
 @app.get("/api/sheets/confidence_heatmap")
-async def confidence_heatmap(user: dict = Depends(current_user)):
+async def confidence_heatmap(user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
     if not sheet:
@@ -2848,7 +2968,7 @@ async def build_compatibility_matrix(user: dict = Depends(require_admin)):
 
 
 @app.get("/api/compatibility/matrix")
-async def get_compatibility_matrix(user: dict = Depends(current_user)):
+async def get_compatibility_matrix(user: Optional[dict] = Depends(optional_user)):
     owner_id = await data_owner_id(user)
     doc = await db.compatibility_matrix.find_one({"user_id": owner_id}, {"_id": 0, "user_id": 0})
     if not doc:
@@ -2910,7 +3030,6 @@ async def auth_register(payload: RegisterIn):
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
     role = "admin" if email == ADMIN_EMAIL else "viewer"
-    verification_token = secrets.token_urlsafe(32)
     doc = {
         "user_id": user_id,
         "email": email,
@@ -2918,35 +3037,36 @@ async def auth_register(payload: RegisterIn):
         "role": role,
         "auth_provider": "password",
         "password_hash": hash_password(payload.password),
-        "email_verified": False,
-        "verification_token": verification_token,
-        "verification_expires": iso(now_utc() + timedelta(days=2)),
+        "email_verified": True,
         "created_at": iso(now_utc()),
     }
     await db.users.insert_one(doc)
-    verify_link = f"{FRONTEND_URL}/verify?token={verification_token}"
-    logger.info("VERIFY LINK for %s: %s", email, verify_link)
-    # Stash for admin inbox
-    await db.pending_verifications.insert_one(
-        {"email": email, "link": verify_link, "created_at": iso(now_utc()), "consumed": False}
+    # No email verification step (no provider wired) — log the new user in immediately.
+    session_value = make_session_cookie(user_id)
+    response = JSONResponse({"ok": True, "user_id": user_id, "email": email, "role": role})
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_value,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=True,
+        path="/",
     )
-    return {
-        "ok": True,
-        "email": email,
-        "needs_verification": True,
-        "verify_link_dev": verify_link,  # remove when email-send is wired
-        "message": "Account created. Check the verification link (currently shown to admin in their inbox).",
-    }
+    return response
 
 
 @app.post("/api/auth/login")
-async def auth_password_login(payload: LoginIn):
+async def auth_password_login(payload: LoginIn, request: Request):
     email = payload.email.strip().lower()
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password_hash"):
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    # Brute force protection — simple per-email tracking
-    key = f"login:{email}"
+    # Brute force protection — keyed on email + client IP so an attacker on a
+    # different network cannot lock out the legitimate user by guessing their email.
+    fwd = request.headers.get("x-forwarded-for", "")
+    client_ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
+    key = f"login:{email}:{client_ip}"
     attempt = await db.login_attempts.find_one({"key": key})
     if attempt:
         last_at = parse_iso(attempt.get("last_at", iso(now_utc() - timedelta(hours=1))))
@@ -3225,7 +3345,9 @@ async def profile_me(user: dict = Depends(current_user)):
 
 @app.put("/api/profile/me")
 async def profile_update(payload: ProfileIn, user: dict = Depends(current_user)):
-    doc = payload.model_dump(exclude_none=False)
+    # Only persist fields the client actually sent, so a partial update never
+    # clobbers existing list/dict fields with empty defaults.
+    doc = payload.model_dump(exclude_unset=True)
     doc["user_id"] = user["user_id"]
     doc["updated_at"] = iso(now_utc())
     await db.profiles.update_one(
@@ -3238,15 +3360,42 @@ async def profile_update(payload: ProfileIn, user: dict = Depends(current_user))
     return {"ok": True}
 
 
+@app.get("/api/profile/browse")
+async def profile_browse(limit: int = 50, user: Optional[dict] = Depends(optional_user)):
+    docs = (
+        await db.profiles.find({}, {"_id": 0})
+        .sort("updated_at", -1)
+        .to_list(limit)
+    )
+    out = []
+    for p in docs:
+        u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "name": 1, "picture": 1, "role": 1})
+        if not u:
+            continue
+        followers = await db.follows.count_documents({"following_id": p["user_id"]})
+        out.append({
+            "user_id": p["user_id"],
+            "display_name": p.get("display_name") or u.get("name"),
+            "avatar_url": p.get("avatar_url") or u.get("picture"),
+            "bio": p.get("bio"),
+            "city": p.get("city"),
+            "skill_level": p.get("skill_level"),
+            "engine_types": p.get("engine_types", [])[:3],
+            "vehicles": p.get("vehicles", []),
+            "followers_count": followers,
+        })
+    return {"items": out}
+
+
 @app.get("/api/profile/{uid}")
-async def profile_public(uid: str, user: dict = Depends(current_user)):
+async def profile_public(uid: str, user: Optional[dict] = Depends(optional_user)):
     p = await db.profiles.find_one({"user_id": uid}, {"_id": 0}) or {}
     u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0, "token": 0, "verification_token": 0})
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     followers = await db.follows.count_documents({"following_id": uid})
     following = await db.follows.count_documents({"follower_id": uid})
-    is_following = await db.follows.find_one(
+    is_following = bool(user) and await db.follows.find_one(
         {"follower_id": user["user_id"], "following_id": uid}
     ) is not None
     builds_count = await db.user_builds.count_documents({"user_id": uid, "public": True})
@@ -3272,33 +3421,6 @@ async def profile_public(uid: str, user: dict = Depends(current_user)):
         "public_builds_count": builds_count,
         "joined_at": u.get("created_at"),
     }
-
-
-@app.get("/api/profile/browse")
-async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
-    docs = (
-        await db.profiles.find({}, {"_id": 0})
-        .sort("updated_at", -1)
-        .to_list(limit)
-    )
-    out = []
-    for p in docs:
-        u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "name": 1, "picture": 1, "role": 1})
-        if not u:
-            continue
-        followers = await db.follows.count_documents({"following_id": p["user_id"]})
-        out.append({
-            "user_id": p["user_id"],
-            "display_name": p.get("display_name") or u.get("name"),
-            "avatar_url": p.get("avatar_url") or u.get("picture"),
-            "bio": p.get("bio"),
-            "city": p.get("city"),
-            "skill_level": p.get("skill_level"),
-            "engine_types": p.get("engine_types", [])[:3],
-            "vehicles": p.get("vehicles", []),
-            "followers_count": followers,
-        })
-    return {"items": out}
 
 
 @app.post("/api/follow/{uid}")
@@ -3345,7 +3467,7 @@ async def patch_user_build(bid: str, payload: PublishBuildIn, user: dict = Depen
 
 
 @app.get("/api/builds/public")
-async def builds_public(limit: int = 30, user: dict = Depends(current_user)):
+async def builds_public(limit: int = 30, user: Optional[dict] = Depends(optional_user)):
     docs = (
         await db.user_builds.find({"public": True}, {"_id": 0})
         .sort("created_at", -1)
@@ -3368,17 +3490,18 @@ async def builds_public(limit: int = 30, user: dict = Depends(current_user)):
 
 
 @app.get("/api/builds/{bid}")
-async def build_public_get(bid: str, user: dict = Depends(current_user)):
+async def build_public_get(bid: str, user: Optional[dict] = Depends(optional_user)):
     b = await db.user_builds.find_one({"id": bid}, {"_id": 0})
     if not b:
         raise HTTPException(status_code=404, detail="Build not found")
-    if not b.get("public") and b.get("user_id") != user["user_id"]:
+    viewer_id = user["user_id"] if user else None
+    if not b.get("public") and b.get("user_id") != viewer_id:
         raise HTTPException(status_code=403, detail="Build is private")
     u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "picture": 1})
     p = await db.profiles.find_one({"user_id": b["user_id"]}, {"_id": 0, "display_name": 1, "avatar_url": 1})
     return {
         **b,
-        "is_owner": b.get("user_id") == user["user_id"],
+        "is_owner": b.get("user_id") == viewer_id,
         "author": {
             "user_id": b["user_id"],
             "display_name": (p or {}).get("display_name") or (u or {}).get("name") or "anon",
@@ -3388,12 +3511,213 @@ async def build_public_get(bid: str, user: dict = Depends(current_user)):
 
 
 @app.get("/api/users/{uid}/builds")
-async def user_builds_public(uid: str, user: dict = Depends(current_user)):
+async def user_builds_public(uid: str, user: Optional[dict] = Depends(optional_user)):
     q = {"user_id": uid}
-    if uid != user["user_id"]:
+    if not user or uid != user["user_id"]:
         q["public"] = True
     docs = await db.user_builds.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
     return {"items": docs}
+
+
+# ---- Build-Help posts (private by default, optionally shared with community) ----
+import base64 as _b64  # noqa: E402
+from emergentintegrations.llm.chat import ImageContent  # noqa: E402
+
+HELP_TAGS = ["Engine", "Carburetor", "Clutch / Drive", "Ignition", "Exhaust", "Frame / Chassis", "Brakes", "Other"]
+ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm", "video/quicktime"}
+MAX_VIDEO_BYTES = 60 * 1024 * 1024
+HELP_AI_SYSTEM = (
+    SYSTEM_BASE + " You answer rider build-help questions for mini bikes and go-karts. Reply with ONE short, plain-English "
+    "paragraph of 2-3 sentences and NO MORE than 60 words: say what the key part does and why it is chosen "
+    "or needed for this specific build, then the single most important next step. Skip brand lists and spec ranges. Example tone: 'Billet flywheel "
+    "and rod are critical once the governor is removed because stock cast parts are not made to survive those RPMs.' "
+    "If photos are provided, refer to what you see. No lists, no headings."
+)
+
+
+class HelpPostIn(BaseModel):
+    title: str = Field(min_length=3, max_length=140)
+    body: str = Field(min_length=3, max_length=4000)
+    tag: str
+    media: list[dict] = []
+    shared: bool = False
+
+
+class HelpShareIn(BaseModel):
+    shared: bool
+
+
+class HelpReplyIn(BaseModel):
+    body: str = Field(min_length=1, max_length=2000)
+
+
+async def _author(uid: str) -> dict:
+    if uid == "guest":
+        return {"user_id": "guest", "display_name": "Guest rider", "avatar_url": None}
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "name": 1, "picture": 1, "email": 1})
+    p = await db.profiles.find_one({"user_id": uid}, {"_id": 0, "display_name": 1, "avatar_url": 1})
+    u = u or {}
+    return {
+        "user_id": uid,
+        "display_name": (p or {}).get("display_name") or u.get("name") or (u.get("email") or "rider").split("@")[0],
+        "avatar_url": (p or {}).get("avatar_url") or u.get("picture"),
+    }
+
+
+@app.post("/api/help/media")
+async def help_upload_media(request: Request, file: UploadFile = File(...), user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "help_media", 30)
+        user = GUEST
+    ctype = file.content_type or ""
+    is_video = ctype in ALLOWED_VIDEO_TYPES
+    if ctype not in ALLOWED_IMAGE_TYPES and not is_video:
+        raise HTTPException(status_code=400, detail="Only photos (jpg, png, webp, gif) or videos (mp4, webm, mov)")
+    content = await file.read()
+    limit = MAX_VIDEO_BYTES if is_video else MAX_UPLOAD_BYTES
+    if len(content) > limit:
+        raise HTTPException(status_code=400, detail=f"File exceeds {limit // (1024 * 1024)}MB limit")
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+           "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov"}[ctype]
+    file_id = f"{uuid.uuid4()}.{ext}"
+    storage_path = f"{_STORAGE_APP}/uploads/{user['user_id']}/{file_id}"
+    try:
+        await asyncio.to_thread(_storage_put, storage_path, content, ctype)
+    except Exception as exc:
+        logger.error("Help media upload failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Upload storage unavailable, try again")
+    url = f"{FRONTEND_URL}/api/uploads/files/{user['user_id']}/{file_id}"
+    await db.uploads.insert_one({
+        "user_id": user["user_id"], "file_id": file_id, "storage_path": storage_path, "filename": file.filename,
+        "content_type": ctype, "size": len(content), "url": url, "is_deleted": False, "created_at": iso(now_utc()),
+    })
+    return {"url": url, "file_id": file_id, "type": "video" if is_video else "image", "content_type": ctype}
+
+
+async def _help_ai_answer(post: dict) -> str:
+    images = []
+    for m in [m for m in post["media"] if m["type"] == "image"][:4]:
+        try:
+            data, ctype = await asyncio.to_thread(_storage_get, f"{_STORAGE_APP}/uploads/{post['user_id']}/{m['file_id']}")
+            if ctype in ("image/jpeg", "image/png", "image/webp"):
+                images.append(ImageContent(image_base64=_b64.b64encode(data).decode()))
+        except Exception as exc:
+            logger.warning("Help AI image fetch failed: %s", exc)
+    chat = _make_chat(f"help-{post['id']}", HELP_AI_SYSTEM).with_params(max_tokens=160)
+    note = " (rider also attached a video you cannot view)" if any(m["type"] == "video" for m in post["media"]) else ""
+    msg = UserMessage(
+        text=f"Category: {post['tag']}\nTitle: {post['title']}\nProblem: {post['body']}{note}",
+        file_contents=images or None,
+    )
+    return (await chat.send_message(msg)).strip()
+
+
+def _check_media(media: list[dict], uid: str) -> list[dict]:
+    clean = []
+    prefix = f"{FRONTEND_URL}/api/uploads/files/{uid}/"
+    for m in media:
+        if m.get("type") not in ("image", "video") or not str(m.get("url", "")).startswith(prefix):
+            raise HTTPException(status_code=400, detail="Invalid media")
+        clean.append({"url": m["url"], "type": m["type"], "file_id": m["url"][len(prefix):]})
+    videos = [m for m in clean if m["type"] == "video"]
+    if videos and len(clean) > 1:
+        raise HTTPException(status_code=400, detail="Attach up to 10 photos OR a single video")
+    if len(clean) > 10:
+        raise HTTPException(status_code=400, detail="Max 10 photos per post")
+    return clean
+
+
+@app.post("/api/help/posts")
+async def help_create(payload: HelpPostIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "help_post", 5)
+        user = GUEST
+        payload.shared = True  # guest posts have no owner, so they are always community-visible
+    if payload.tag not in HELP_TAGS:
+        raise HTTPException(status_code=400, detail="Unknown category")
+    post = {
+        "id": str(uuid.uuid4()), "user_id": user["user_id"], "title": payload.title.strip(),
+        "body": payload.body.strip(), "tag": payload.tag, "media": _check_media(payload.media, user["user_id"]),
+        "shared": payload.shared, "ai_answer": None, "reply_count": 0, "created_at": iso(now_utc()),
+    }
+    try:
+        post["ai_answer"] = await _help_ai_answer(post)
+    except Exception as exc:
+        logger.error("Help AI answer failed: %s", exc)
+    await db.help_posts.insert_one(dict(post))
+    return post
+
+
+@app.get("/api/help/tags")
+async def help_tags():
+    return {"tags": HELP_TAGS}
+
+
+@app.get("/api/help/posts")
+async def help_list(scope: str = "community", tag: Optional[str] = None, user: Optional[dict] = Depends(optional_user)):
+    if scope == "mine":
+        if not user:
+            raise HTTPException(status_code=401, detail="Sign in to see your posts")
+        q: dict = {"user_id": user["user_id"]}
+    else:
+        q = {"shared": True}
+    if tag:
+        q["tag"] = tag
+    docs = await db.help_posts.find(q, {"_id": 0}).sort("created_at", -1).to_list(100)
+    for d in docs:
+        d["author"] = await _author(d["user_id"])
+    return {"items": docs}
+
+
+async def _visible_post(pid: str, user: Optional[dict]) -> dict:
+    post = await db.help_posts.find_one({"id": pid}, {"_id": 0})
+    if not post or (not post.get("shared") and (not user or user["user_id"] != post["user_id"])):
+        raise HTTPException(status_code=404, detail="Post not found")
+    return post
+
+
+@app.get("/api/help/posts/{pid}")
+async def help_get(pid: str, user: Optional[dict] = Depends(optional_user)):
+    post = await _visible_post(pid, user)
+    replies = await db.help_replies.find({"post_id": pid}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    for r in replies:
+        r["author"] = await _author(r["user_id"])
+    post["author"] = await _author(post["user_id"])
+    post["is_owner"] = bool(user and post["user_id"] != "guest" and user["user_id"] == post["user_id"])
+    post["replies"] = replies
+    return post
+
+
+@app.patch("/api/help/posts/{pid}")
+async def help_share(pid: str, payload: HelpShareIn, user: dict = Depends(current_user)):
+    res = await db.help_posts.update_one({"id": pid, "user_id": user["user_id"]}, {"$set": {"shared": payload.shared}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return {"ok": True, "shared": payload.shared}
+
+
+@app.delete("/api/help/posts/{pid}")
+async def help_delete(pid: str, user: dict = Depends(current_user)):
+    q = {"id": pid} if user.get("role") == "admin" else {"id": pid, "user_id": user["user_id"]}
+    res = await db.help_posts.delete_one(q)
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Post not found")
+    await db.help_replies.delete_many({"post_id": pid})
+    return {"ok": True}
+
+
+@app.post("/api/help/posts/{pid}/replies")
+async def help_reply(pid: str, payload: HelpReplyIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        await _guest_limit(request, "help_reply", 20)
+        user = GUEST
+    await _visible_post(pid, user)
+    reply = {"id": str(uuid.uuid4()), "post_id": pid, "user_id": user["user_id"],
+             "body": payload.body.strip(), "created_at": iso(now_utc())}
+    await db.help_replies.insert_one(dict(reply))
+    await db.help_posts.update_one({"id": pid}, {"$inc": {"reply_count": 1}})
+    reply["author"] = await _author(user["user_id"])
+    return reply
 
 
 # ---- CORS ----

@@ -26,11 +26,11 @@ export default function ConnectSheet({ defaultId, onConnected }) {
     <div className="min-h-screen bg-[#09090b] text-[#f8fafc] flex items-center justify-center px-6">
       <div className="w-full max-w-xl border border-zinc-800 bg-zinc-950 p-8 rounded-sm">
         <div className="flex items-center gap-3 mb-6">
-          <div className="h-10 w-10 bg-blue-600 flex items-center justify-center rounded-sm">
+          <div className="h-10 w-10 bg-[#c5ff00] flex items-center justify-center rounded-sm">
             <LinkSimple size={20} weight="bold" className="text-white" />
           </div>
           <div>
-            <div className="data-label text-blue-400">STEP 2 OF 2</div>
+            <div className="data-label text-[#c5ff00]">STEP 2 OF 2</div>
             <h2 className="text-2xl font-bold tracking-tight" style={{ fontFamily: "Chivo" }}>
               Connect your sheet
             </h2>
@@ -47,14 +47,14 @@ export default function ConnectSheet({ defaultId, onConnected }) {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="https://docs.google.com/spreadsheets/d/..."
-          className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none px-3 py-2.5 rounded-sm text-sm mono"
+          className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] focus:ring-1 focus:ring-[#c5ff00] outline-none px-3 py-2.5 rounded-sm text-sm mono"
         />
 
         {defaultId && (
           <button
             type="button"
             onClick={() => setValue(`https://docs.google.com/spreadsheets/d/${defaultId}/edit`)}
-            className="mt-2 text-xs mono text-blue-400 hover:text-blue-300"
+            className="mt-2 text-xs mono text-[#c5ff00] hover:text-[#d4ff3a]"
             data-testid="use-default-sheet-btn"
           >
             → use the original "mini bike parts" sheet
@@ -71,7 +71,7 @@ export default function ConnectSheet({ defaultId, onConnected }) {
           data-testid="connect-sheet-btn"
           onClick={submit}
           disabled={loading || !value.trim() || success}
-          className="mt-6 w-full inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium px-4 py-3 rounded-sm transition-colors"
+          className="mt-6 w-full inline-flex items-center justify-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-50 text-black font-medium px-4 py-3 rounded-sm transition-colors"
         >
           {success ? (
             <><CheckCircle size={18} weight="fill" /> Connected</>

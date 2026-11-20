@@ -11,7 +11,7 @@ const SEV = {
 const CONF = {
   "OEM Verified": "border-emerald-500/50 text-emerald-300",
   "Manufacturer Verified": "border-emerald-500/50 text-emerald-300",
-  "Dyno Verified": "border-blue-500/50 text-blue-300",
+  "Dyno Verified": "border-[#c5ff00]/50 text-[#c5ff00]",
   "Community Verified": "border-yellow-500/50 text-yellow-300",
   Estimated: "border-orange-500/50 text-orange-300",
   Unverified: "border-red-500/50 text-red-300",
@@ -80,7 +80,7 @@ export default function AuditPanel({ tabName, onApprovalCreated }) {
     <div className="flex-1 flex flex-col min-h-0">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-4">
         <div className="flex items-center gap-3">
-          <Brain size={20} weight="fill" className="text-blue-400" />
+          <Brain size={20} weight="fill" className="text-[#c5ff00]" />
           <div>
             <div className="data-label text-zinc-500">AI AUDIT · CLAUDE SONNET 4.5</div>
             <div className="text-xl font-bold tracking-tight mono">{tabName}</div>
@@ -91,7 +91,7 @@ export default function AuditPanel({ tabName, onApprovalCreated }) {
           data-testid="run-audit-btn"
           onClick={runAudit}
           disabled={running}
-          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 px-4 py-2 rounded-sm text-sm font-medium"
+          className="inline-flex items-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 px-4 py-2 rounded-sm text-sm font-medium"
         >
           {running ? (
             <><ArrowsClockwise size={14} className="animate-spin" /> <span className="ticker mono">AUDITING…</span></>
@@ -179,7 +179,7 @@ export default function AuditPanel({ tabName, onApprovalCreated }) {
               ["HIGH", result.stats.high, "text-red-300"],
               ["MEDIUM", result.stats.medium, "text-yellow-300"],
               ["LOW", result.stats.low, "text-zinc-300"],
-              ["ROWS · COLS", `${result.stats.row_count} · ${result.stats.col_count}`, "text-blue-300"],
+              ["ROWS · COLS", `${result.stats.row_count} · ${result.stats.col_count}`, "text-[#c5ff00]"],
             ].map(([label, val, cls]) => (
               <div key={label} className="border border-zinc-800 bg-zinc-950 p-3 rounded-sm">
                 <div className="data-label text-zinc-500">{label}</div>
@@ -229,8 +229,8 @@ export default function AuditPanel({ tabName, onApprovalCreated }) {
                       </div>
                     )}
                     {it.suggestion && (
-                      <div className="mt-2 border-l-2 border-blue-500/60 pl-3 text-sm text-zinc-300 leading-relaxed">
-                        <span className="data-label text-blue-400 mr-2">SUGGEST</span>
+                      <div className="mt-2 border-l-2 border-[#c5ff00]/50 pl-3 text-sm text-zinc-300 leading-relaxed">
+                        <span className="data-label text-[#c5ff00] mr-2">SUGGEST</span>
                         <span className="mono">{it.suggestion}</span>
                       </div>
                     )}
@@ -245,7 +245,7 @@ export default function AuditPanel({ tabName, onApprovalCreated }) {
                           data-testid={`stage-fix-${idx}`}
                           onClick={() => stageFix(it, idx)}
                           disabled={stagedState === true}
-                          className="text-xs px-3 py-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-sm"
+                          className="text-xs px-3 py-1 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-50 rounded-sm"
                         >
                           {stagedState === true ? "…" : "Stage fix →"}
                         </button>
