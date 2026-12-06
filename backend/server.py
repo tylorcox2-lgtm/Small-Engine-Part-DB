@@ -25,6 +25,7 @@ import httpx
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Response as FastAPIResponse
 from fastapi.responses import JSONResponse, RedirectResponse
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
@@ -704,13 +705,26 @@ async def _guest_limit(request: Request, kind: str, limit: int) -> None:
 
 
 GUEST = {"user_id": "guest", "role": "viewer"}
+GUEST_COOKIE = "tl_guest"
+_GUEST_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _guest_chat_user(request: Request) -> tuple[dict, Optional[str]]:
+    # Each anonymous browser gets its own opaque token so guest chats never pool together.
+    token = request.cookies.get(GUEST_COOKIE, "")
+    new_token = None
+    if not _GUEST_TOKEN_RE.match(token):
+        token = new_token = uuid.uuid4().hex
+    return {"user_id": f"guest-{token}", "role": "viewer"}, new_token
 
 
 @app.post("/api/ai/chat", response_model=ChatMessageOut)
-async def ai_chat(payload: ChatMessageIn, request: Request, user: Optional[dict] = Depends(optional_user)):
+async def ai_chat(payload: ChatMessageIn, request: Request, response: FastAPIResponse, user: Optional[dict] = Depends(optional_user)):
     if not user:
         await _guest_limit(request, "chat", 20)
-        user = GUEST
+        user, new_token = _guest_chat_user(request)
+        if new_token:
+            response.set_cookie(GUEST_COOKIE, new_token, max_age=SESSION_MAX_AGE, httponly=True, samesite="lax", secure=True, path="/")
     session_id = payload.session_id or str(uuid.uuid4())
     owner_id = await data_owner_id(user)
     sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
@@ -781,8 +795,11 @@ async def ai_chat(payload: ChatMessageIn, request: Request, user: Optional[dict]
 
 
 @app.get("/api/ai/chat/{session_id}")
-async def chat_history(session_id: str, user: Optional[dict] = Depends(optional_user)):
-    user = user or GUEST
+async def chat_history(session_id: str, request: Request, user: Optional[dict] = Depends(optional_user)):
+    if not user:
+        if not _GUEST_TOKEN_RE.match(request.cookies.get(GUEST_COOKIE, "")):
+            return {"session_id": session_id, "messages": []}
+        user, _ = _guest_chat_user(request)
     msgs = (
         await db.chat_messages.find(
             {"session_id": session_id, "user_id": user["user_id"]},
@@ -2650,7 +2667,10 @@ async def upload_image(file: UploadFile = File(...), user: dict = Depends(requir
 
 
 @app.get("/api/uploads/files/{user_dir}/{file_id}")
-async def serve_upload(user_dir: str, file_id: str):
+async def serve_upload(user_dir: str, file_id: str, user: Optional[dict] = Depends(optional_user)):
+    private = await db.help_posts.find_one({"media.file_id": file_id, "shared": False}, {"_id": 0, "user_id": 1})
+    if private and (not user or user["user_id"] != private["user_id"]):
+        raise HTTPException(status_code=404, detail="Not found")
     # Public image serving (referenced from build-DB cells / build cards, viewable by guests).
     storage_path = f"{_STORAGE_APP}/uploads/{user_dir}/{file_id}"
     try:
@@ -3612,13 +3632,19 @@ async def _help_ai_answer(post: dict) -> str:
     return (await chat.send_message(msg)).strip()
 
 
+_MEDIA_ID_RE = re.compile(r"^[0-9a-f-]{36}\.(jpg|png|webp|gif|mp4|webm|mov)$")
+
+
 def _check_media(media: list[dict], uid: str) -> list[dict]:
     clean = []
     prefix = f"{FRONTEND_URL}/api/uploads/files/{uid}/"
     for m in media:
         if m.get("type") not in ("image", "video") or not str(m.get("url", "")).startswith(prefix):
             raise HTTPException(status_code=400, detail="Invalid media")
-        clean.append({"url": m["url"], "type": m["type"], "file_id": m["url"][len(prefix):]})
+        file_id = m["url"][len(prefix):]
+        if not _MEDIA_ID_RE.match(file_id):
+            raise HTTPException(status_code=400, detail="Invalid media")
+        clean.append({"url": m["url"], "type": m["type"], "file_id": file_id})
     videos = [m for m in clean if m["type"] == "video"]
     if videos and len(clean) > 1:
         raise HTTPException(status_code=400, detail="Attach up to 10 photos OR a single video")

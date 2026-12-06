@@ -25,7 +25,7 @@ export default function ChatPanel({ currentTab, onChange }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [sessionId] = useState(() => `chat-${Math.random().toString(36).slice(2)}`);
+  const [sessionId] = useState(() => `chat-${crypto.randomUUID()}`);
   const [pendingPlan, setPendingPlan] = useState(null);
   const [executing, setExecuting] = useState(false);
   const endRef = useRef(null);
