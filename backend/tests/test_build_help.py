@@ -43,6 +43,7 @@ def private_post(rider):
 def test_private_post_hidden_from_guest(private_post):
     assert private_post["shared"] is False
     assert private_post["ai_answer"]
+    print("AI_ANSWER_WORDS", len(private_post["ai_answer"].split()), repr(private_post["ai_answer"]))
     assert requests.get(f"{API}/help/posts/{private_post['id']}").status_code == 404
 
 

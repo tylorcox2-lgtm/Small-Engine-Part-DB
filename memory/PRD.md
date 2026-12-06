@@ -134,3 +134,10 @@
 - Open site: account needed ONLY for saving/sharing builds (+ profile editing/following, which need an identity). Guests can use the AI Assistant (20 msgs/hr/IP), post Build-Help (always community-visible, "Guest rider", 5 posts/hr/IP), upload media (30/hr) and reply (20/hr). Limits in db.guest_usage.
 - Mobile polish: SheetViewer + Compatibility headers wrap on phones; admin-only buttons (Find images, New row, cell edit, research wand, Build matrix) hidden from non-admins.
 - Stale tests updated; backend suite 53 passed.
+
+## 2026-06 — Code review fixes
+- Guest AI chats are now isolated per browser (httponly tl_guest cookie, user_id guest-<token>). Chat client session id uses crypto.randomUUID.
+- Build-Help media ids are validated by regex (blocks ../). Media of private posts returns 404 to anyone except the owner until the post is shared.
+- CRITICAL: claude-sonnet-4-5-20250929 was retired by the provider, so every AI feature was failing. Switched CLAUDE_MODEL to claude-sonnet-4-6.
+- AI failures now return 503 (Cloudflare was swallowing 502 bodies). Chat turns are saved only after the AI succeeds.
+- New tests: backend/tests/test_build_help.py. Testing agent iteration_4: 58/58 backend, frontend 100%.
