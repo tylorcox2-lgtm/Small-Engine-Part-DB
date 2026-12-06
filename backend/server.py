@@ -3,7 +3,7 @@
 Provides:
 - Google OAuth flow (Sheets scope)
 - Sheets read/write proxy
-- AI audit / chat / build / research endpoints (Claude Sonnet 4.5 via emergentintegrations)
+- AI audit / chat / build / research endpoints (Claude Sonnet 4.6 via emergentintegrations)
 - Approval queue
 - Simple web research scraping
 """
@@ -65,7 +65,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
 ]
-CLAUDE_MODEL = ("anthropic", "claude-sonnet-4-5-20250929")
+CLAUDE_MODEL = ("anthropic", "claude-sonnet-4-6")
 
 # ---- Mongo ----
 client = AsyncIOMotorClient(MONGO_URL)
@@ -760,16 +760,7 @@ async def ai_chat(payload: ChatMessageIn, request: Request, response: FastAPIRes
     ]
 
     chat = _make_chat(session_id, system, initial_messages=history)
-    # Persist user message
-    await db.chat_messages.insert_one(
-        {
-            "session_id": session_id,
-            "user_id": user["user_id"],
-            "role": "user",
-            "content": payload.message,
-            "created_at": iso(now_utc()),
-        }
-    )
+    asked_at = iso(now_utc())
     try:
         reply = await chat.send_message(UserMessage(text=payload.message))
     except Exception as exc:
@@ -779,18 +770,14 @@ async def ai_chat(payload: ChatMessageIn, request: Request, response: FastAPIRes
                 status_code=402,
                 detail="LLM budget exhausted. Top up the Emergent Universal Key.",
             )
-        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI provider error: {msg[:300]}")
     reply_text = reply if isinstance(reply, str) else str(reply)
 
-    await db.chat_messages.insert_one(
-        {
-            "session_id": session_id,
-            "user_id": user["user_id"],
-            "role": "assistant",
-            "content": reply_text,
-            "created_at": iso(now_utc()),
-        }
-    )
+    # Persist the turn only after the AI succeeds, so failed attempts leave no orphaned messages.
+    await db.chat_messages.insert_many([
+        {"session_id": session_id, "user_id": user["user_id"], "role": "user", "content": payload.message, "created_at": asked_at},
+        {"session_id": session_id, "user_id": user["user_id"], "role": "assistant", "content": reply_text, "created_at": iso(now_utc())},
+    ])
     return ChatMessageOut(session_id=session_id, reply=reply_text)
 
 
@@ -864,7 +851,7 @@ async def ai_audit(payload: AuditRequest, user: dict = Depends(require_admin)):
                 status_code=402,
                 detail="LLM budget exhausted. Please top up the Emergent Universal Key (Profile → Universal Key → Add Balance).",
             )
-        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))
@@ -936,7 +923,7 @@ async def ai_build(payload: BuildSpec, user: dict = Depends(current_user)):
                 status_code=402,
                 detail="LLM budget exhausted. Top up the Emergent Universal Key.",
             )
-        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))
@@ -1118,7 +1105,7 @@ async def ai_research(payload: ResearchRequest, user: dict = Depends(require_adm
                 status_code=402,
                 detail="LLM budget exhausted. Top up the Emergent Universal Key.",
             )
-        raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))
@@ -2013,7 +2000,7 @@ async def research_specific_row(payload: ResearchPartRequest, user: dict = Depen
         msg = str(exc)
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(status_code=402, detail="LLM budget exhausted. Top up Universal Key.")
-        raise HTTPException(status_code=502, detail=f"AI error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
 
     try:
@@ -2502,7 +2489,7 @@ async def architect_plan(payload: ArchitectIn, user: dict = Depends(require_admi
         msg = str(exc)
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(status_code=402, detail="LLM budget exhausted. Top up Universal Key.")
-        raise HTTPException(status_code=502, detail=f"AI error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         plan = json.loads(_strip_json(raw_text))
@@ -2957,7 +2944,7 @@ async def build_compatibility_matrix(user: dict = Depends(require_admin)):
         msg = str(exc)
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(status_code=402, detail="LLM budget exhausted. Top up Universal Key.")
-        raise HTTPException(status_code=502, detail=f"AI error: {msg[:300]}")
+        raise HTTPException(status_code=503, detail=f"AI error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
     try:
         data = json.loads(_strip_json(raw_text))

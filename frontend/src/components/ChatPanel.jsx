@@ -91,7 +91,7 @@ export default function ChatPanel({ currentTab, onChange }) {
             {mode === "architect" ? "ARCHITECT MODE · DATABASE COMMANDS" : "ENGINEERING ASSISTANT"}
           </div>
           <div className="text-xl font-bold tracking-tight mono truncate">
-            Claude · Sonnet 4.5
+            Claude · Sonnet 4.6
             {currentTab && mode === "chat" && <span className="text-zinc-500 text-base"> · ctx: {currentTab}</span>}
           </div>
         </div>

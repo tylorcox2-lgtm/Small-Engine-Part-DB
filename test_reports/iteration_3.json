@@ -1,0 +1,45 @@
+{
+  "summary": "Re-tested the 4 code-review fixes. FIX 2 (media id regex), FIX 3 (private media gating) and the guest-post and private-post checks all PASS. FIX 1 (guest chat isolation) and FIX 4 (mobile guest Assistant reply) could NOT be confirmed end to end because every LLM call currently fails: Anthropic returns not_found_error for 'claude-sonnet-4-5-20250929' (earlier there was also a LiteLLM 'No deployments available'). Full suite: 56 passed, 2 failed (both need a working LLM).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/ai/chat, POST /api/help/posts (AI answer), and every LLM feature", "issue": "CLAUDE_MODEL=('anthropic','claude-sonnet-4-5-20250929') (server.py line 68) is failing at the provider: AnthropicException not_found_error 'model: claude-sonnet-4-5-20250929'. Chat returns 502. Help posts save with ai_answer=null. Check the Emergent playbook for a supported Claude model id and update CLAUDE_MODEL. If this is a temporary provider outage, re-run tests/test_build_help.py.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/ai/chat", "issue": "When the AI provider fails, the backend returns HTTP 502. Cloudflare replaces origin 502 bodies with its own HTML page, so the frontend shows the raw text 'The origin web server returned an invalid or incomplete response to Cloudflare...' instead of the 'AI provider error' detail. Use 503 (or 424/500) for AI provider failures. The request also takes ~90-100s because of LiteLLM retries."},
+      {"endpoint": "POST /api/ai/chat (guest)", "issue": "On a guest's first chat, the tl_guest cookie is set on the injected Response, but it is dropped when an HTTPException (502/402) is raised. The user message was already inserted under 'guest-<token>', so it is orphaned and a new token is minted on the next attempt. Set the cookie on the error response too, or insert the user message only after the LLM succeeds."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Mobile guest Assistant (390px)", "issue": "mobile-tab-chat opens the panel, typing in chat-input works, chat-send-btn sends, and 'THINKING...' shows. No reply arrived: the backend returned 502 because of the LLM model error, and the UI rendered Cloudflare's raw error text as an [error] message.", "affected_selectors": ["[data-testid='mobile-tab-chat']", "[data-testid='chat-input']", "[data-testid='chat-send-btn']"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_build_help.py", "/app/backend/tests/manual_fix_check.py", "/app/backend/tests/manual_guest_chat_check.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Fix the LLM model id in CLAUDE_MODEL (server.py line 68). The provider returns not_found for claude-sonnet-4-5-20250929. Then re-run tests/test_build_help.py (test_private_post_hidden_from_guest needs ai_answer; test_guest_chat_sessions_isolated needs a chat reply).",
+    "Return 503 instead of 502 for AI provider errors so Cloudflare does not replace the JSON error body.",
+    "Make the guest tl_guest cookie survive error responses, or defer the user-message insert until after the LLM succeeds."
+  ],
+  "critical_code_review_comments": [
+    "serve_upload gates on find_one({'media.file_id': file_id, 'shared': False}). If the same file is attached to both a shared and a private post by the same owner, it stays hidden. This is an edge case that the uuid file ids make unlikely.",
+    "Admins cannot view private Build-Help media (owner-only check). This is fine if intended.",
+    "Two parallel first-time guest chat requests mint different tokens. This is minor.",
+    "chat_history with no cookie or an invalid cookie correctly returns an empty list. Verified with no cookie, a random 32-hex cookie, and a junk cookie."
+  ],
+  "verified_passing": [
+    "FIX 2: ../, non-uuid, query string, .exe, subdir and uppercase .JPG media URLs all return 400",
+    "FIX 3: unattached uploaded media returns 200 for guests. Media of a private post returns 404 for a guest and for another user, and 200 for the owner. After PATCH shared:true it returns 200 for a guest. After unshare it returns 404 again.",
+    "Private post detail: 404 for a guest and for another user, 200 for the owner. Another user's PATCH returns 404.",
+    "Guest post: forced shared=true even when shared:false is sent, author.display_name is 'Guest rider', and it appears in the public list.",
+    "FIX 4: crypto.randomUUID session id in the code. The mobile chat UI flow works up to the backend call."
+  ],
+  "updated_files": ["/app/backend/tests/manual_fix_check.py (new)", "/app/backend/tests/manual_guest_chat_check.py (new)"],
+  "success_rate": {"backend": "96.5% (56/58). The 2 failures are LLM-dependent; all non-AI fix checks pass", "frontend": "UI flow works; AI reply blocked by the backend LLM error"},
+  "seed_data_creation": "Registered a few TEST_/help_ rider accounts. All test help_posts were deleted (the guest post was deleted by id via mongo; the count of TEST_/Governor posts is 0). A few orphaned guest chat_messages rows (user role only) remain from failed AI calls.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "About 6 live AI attempts were used, all failed upstream. After the model is fixed, run: cd /app/backend && REACT_APP_BACKEND_URL=... python -m pytest tests -q, and python tests/manual_guest_chat_check.py (1 AI call; checks the tl_guest cookie and that guests B/C/D see an empty history). The send button testid is chat-send-btn, not chat-send-button.",
+  "rca of the issue": "The AI failures come from the provider rejecting the model id (Anthropic not_found_error). This is not caused by the new fixes. The 502 from the backend's 'AI provider error' is replaced by Cloudflare's 502 HTML page, which is what the UI shows."
+}
