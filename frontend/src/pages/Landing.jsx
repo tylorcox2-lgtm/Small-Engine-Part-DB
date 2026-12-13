@@ -106,7 +106,7 @@ export default function Landing() {
 
           {/* Auth Card */}
           <div className="relative">
-            <div className="absolute -inset-0.5 opacity-30" style={{ background: "linear-gradient(135deg, #39ff14, transparent 50%, #ffd60a)" }} />
+            <div className="absolute -inset-0.5 opacity-30" style={{ background: "linear-gradient(135deg, #39ff14, transparent 50%, #39ff14)" }} />
             <div className="relative bg-black/90 border border-zinc-800 p-7 backdrop-blur-xl">
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3 mb-4">
                 <div>
