@@ -1,0 +1,31 @@
+# SITE_ADDRESS:
+#   torquetutor.org  → rented server: Caddy gets the HTTPS certificate itself
+#   :80              → home server behind Cloudflare Tunnel (Cloudflare handles HTTPS)
+#   localhost        → testing on the Mac
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# everything under /api goes to the Python back end
+	handle /api/* {
+		reverse_proxy backend:8001
+	}
+
+	# everything else is the React app (unknown paths fall back to index.html for the app's own routing)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	request_body {
+		max_size 25MB
+	}
+}
