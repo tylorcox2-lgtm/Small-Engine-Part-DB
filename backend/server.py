@@ -3195,7 +3195,7 @@ async def delete_user_build(bid: str, user: dict = Depends(current_user)):
     return {"ok": True}
 
 
-# ---- Throttle Link: Social Profiles, Public Builds, Browse, Follow ----
+# ---- TorqueTutor: Social Profiles, Public Builds, Browse, Follow ----
 class ProfileIn(BaseModel):
     display_name: Optional[str] = None
     bio: Optional[str] = None

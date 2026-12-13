@@ -58,7 +58,7 @@ export default function Landing() {
           <div className="flex items-center gap-3">
             <Logo size={38} />
             <div>
-              <div className="display font-black text-2xl tracking-wide leading-none" style={{ color: "#c5ff00", textShadow: "0 0 18px rgba(197,255,0,0.55)" }}>THROTTLE LINK</div>
+              <div className="display font-black text-2xl tracking-wide leading-none" style={{ color: "#c5ff00", textShadow: "0 0 18px rgba(197,255,0,0.55)" }}>TORQUETUTOR</div>
               <div className="data-label" style={{ fontSize: 9 }}>BUILDERS · RIDERS · RACERS</div>
             </div>
           </div>
@@ -190,7 +190,7 @@ export default function Landing() {
       <footer className="max-w-[1400px] mx-auto px-6 py-8 flex justify-between items-center mono" style={{ color: "#5b6064" }}>
         <div className="flex items-center gap-3">
           <Logo size={20} />
-          <span className="text-xs tracking-widest">THROTTLE LINK · BUILDERS · RIDERS · RACERS</span>
+          <span className="text-xs tracking-widest">TORQUETUTOR · BUILDERS · RIDERS · RACERS</span>
         </div>
         <span className="text-xs">{new Date().getFullYear()} · NOT AFFILIATED WITH MFRS</span>
       </footer>

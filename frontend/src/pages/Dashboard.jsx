@@ -113,7 +113,7 @@ export default function Dashboard() {
             <EngineIcon size={20} weight="fill" className="text-white" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
+            <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>TORQUETUTOR</div>
             <div className="data-label truncate text-zinc-500" style={{ fontSize: 9 }}>{sheetTitle || "Build DB"}</div>
           </div>
         </div>
