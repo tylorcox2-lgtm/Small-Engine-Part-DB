@@ -2,7 +2,7 @@
 // Inline SVG. Three sizes via the `size` prop. Use `mono` for single-color variant.
 
 export default function TorqueTutorLogo({ size = 40, mono = false, className = "" }) {
-  const neon = mono ? "currentColor" : "#c5ff00";
+  const neon = mono ? "currentColor" : "#39ff14";
   const dark = mono ? "currentColor" : "#08090a";
   const yellow = mono ? "currentColor" : "#ffd60a";
   return (

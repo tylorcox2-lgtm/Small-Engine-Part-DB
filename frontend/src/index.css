@@ -12,9 +12,9 @@
   --surface-2: #1f2225;
   --border: #2a2d31;
   --border-soft: #1c1e21;
-  --neon: #c5ff00;        /* primary lime/neon green */
-  --neon-soft: #88b400;
-  --neon-glow: rgba(197, 255, 0, 0.45);
+  --neon: #39ff14;        /* neon green, matched to the Neon Gear emblem */
+  --neon-soft: #1fa80a;
+  --neon-glow: rgba(57, 255, 20, 0.45);
   --yellow: #ffd60a;       /* accent yellow */
   --warn: #ff6b1a;
   --danger: #ff3344;
@@ -114,7 +114,7 @@ h1, h2, h3, h4, h5, .display {
   background-image: repeating-linear-gradient(45deg, var(--yellow) 0 10px, #000 10px 20px);
 }
 
-.cell-edit:hover { background: rgba(197,255,0,0.05); cursor: text; }
+.cell-edit:hover { background: rgba(57, 255, 20,0.05); cursor: text; }
 
 @keyframes blink { 0%,49% { opacity: 1 } 50%,100% { opacity: 0.3 } }
 .ticker { animation: blink 1.4s linear infinite; color: var(--neon); }
