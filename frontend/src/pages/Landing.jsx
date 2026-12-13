@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { GoogleLogo, ShieldCheck, Envelope, Lock, At, UserPlus, SignIn, Warning, Lightning } from "@phosphor-icons/react";
-import Logo from "@/components/Logo";
 
 function formatError(detail) {
   if (!detail) return "Something went wrong.";
@@ -56,11 +55,8 @@ export default function Landing() {
       <header className="border-b border-zinc-800/80 bg-black/70 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-[1400px] mx-auto px-6 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Logo size={38} />
-            <div>
-              <div className="display font-black text-2xl tracking-wide leading-none" style={{ color: "#c5ff00", textShadow: "0 0 18px rgba(197,255,0,0.55)" }}>TORQUETUTOR</div>
-              <div className="data-label" style={{ fontSize: 9 }}>BUILDERS · RIDERS · RACERS</div>
-            </div>
+            <img src="/emblem.jpg" alt="TorqueTutor" className="h-20 w-auto rounded-sm" />
+            <div className="data-label hidden sm:block" style={{ fontSize: 9 }}>BUILDERS · RIDERS · RACERS</div>
           </div>
           <div className="hidden sm:flex items-center gap-3 text-xs">
             <span className="data-label" style={{ color: "#5b6064" }}>V 0.2</span>
@@ -189,7 +185,7 @@ export default function Landing() {
 
       <footer className="max-w-[1400px] mx-auto px-6 py-8 flex justify-between items-center mono" style={{ color: "#5b6064" }}>
         <div className="flex items-center gap-3">
-          <Logo size={20} />
+          <img src="/favicon-32.png" alt="" className="h-5 w-5 rounded-sm" />
           <span className="text-xs tracking-widest">TORQUETUTOR · BUILDERS · RIDERS · RACERS</span>
         </div>
         <span className="text-xs">{new Date().getFullYear()} · NOT AFFILIATED WITH MFRS</span>
