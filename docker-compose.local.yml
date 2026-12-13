@@ -1,0 +1,23 @@
+# Test the whole site on your own computer at http://localhost. No secrets needed:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+# AI features and Google sign-in stay off until real keys are put in backend/.env.
+# The values below are placeholders for local testing ONLY; never use them on a real server.
+services:
+  backend:
+    environment:
+      DB_NAME: torquetutor_local
+      FRONTEND_URL: http://localhost
+      OAUTH_REDIRECT_URI: http://localhost/api/oauth/sheets/callback
+      CORS_ORIGINS: http://localhost
+      SESSION_SECRET: local-testing-only-not-a-real-secret
+      ANTHROPIC_API_KEY: ""
+      GOOGLE_CLIENT_ID: ""
+      GOOGLE_CLIENT_SECRET: ""
+  web:
+    build:
+      args:
+        REACT_APP_BACKEND_URL: http://localhost
+    environment:
+      SITE_ADDRESS: ":80"
+    ports: !override
+      - "80:80"
