@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { toast } from "sonner";
 import { GitFork, Sparkle, Warning, CheckCircle, Lightning, CaretDown } from "@phosphor-icons/react";
 
 const SLOTS = [
@@ -31,7 +33,8 @@ const RELIABILITY_CLS = {
   "race-only": "border-red-500/50 text-red-300",
 };
 
-export default function BuildConfigurator() {
+export default function BuildConfigurator({ onRequireLogin }) {
+  const { user } = useAuth();
   const [spec, setSpec] = useState({});
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -74,12 +77,12 @@ export default function BuildConfigurator() {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <GitFork size={20} weight="fill" className="text-blue-400" />
+        <GitFork size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">BUILD LAB · DYNO ESTIMATOR</div>
           <div className="text-xl font-bold tracking-tight">Compose &amp; predict</div>
         </div>
-        {loadingSlots && <span className="ml-auto ticker mono text-blue-300 text-xs">LOADING CATALOG…</span>}
+        {loadingSlots && <span className="ml-auto ticker mono text-[#c5ff00] text-xs">LOADING CATALOG…</span>}
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6 p-6 max-w-[1400px] mx-auto">
@@ -114,7 +117,7 @@ export default function BuildConfigurator() {
               onChange={(e) => setNotes(e.target.value)}
               rows={2}
               placeholder="timing advance, jetting, gearing, target RPM…"
-              className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+              className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm"
             />
           </div>
 
@@ -122,7 +125,7 @@ export default function BuildConfigurator() {
             data-testid="run-build-btn"
             onClick={run}
             disabled={loading || Object.keys(spec).filter((k) => spec[k]).length === 0}
-            className="w-full inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white py-3 rounded-sm font-medium transition-colors"
+            className="w-full inline-flex items-center justify-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black py-3 rounded-sm font-medium transition-colors"
           >
             {loading ? <span className="ticker mono">ESTIMATING DYNO…</span> : (<><Sparkle size={16} weight="fill" /> Estimate performance</>)}
           </button>
@@ -136,16 +139,22 @@ export default function BuildConfigurator() {
             <div className="border border-zinc-800 bg-zinc-950 p-8 rounded-sm text-center text-zinc-500">
               <Lightning size={36} className="mx-auto mb-3 text-zinc-700" />
               <div className="data-label text-zinc-600">PICK PARTS AND HIT ESTIMATE</div>
+              {!user && (
+                <button onClick={() => onRequireLogin?.()} data-testid="buildlab-guest-hint"
+                  className="mt-4 inline-flex items-center gap-2 text-xs mono px-3 py-1.5 border border-[#c5ff00]/40 text-[#c5ff00] hover:bg-[#c5ff00]/10 rounded-sm transition-colors">
+                  Sign in to save & publish your builds
+                </button>
+              )}
             </div>
           )}
           {loading && (
             <div className="border border-zinc-800 bg-zinc-950 p-8 rounded-sm text-center">
-              <div className="ticker mono text-blue-300">CALCULATING POWERBAND…</div>
+              <div className="ticker mono text-[#c5ff00]">CALCULATING POWERBAND…</div>
             </div>
           )}
           {result && (
             <>
-              <SaveBuildBar spec={spec} notes={notes} result={result} />
+              <SaveBuildBar spec={spec} notes={notes} result={result} onRequireLogin={onRequireLogin} />
               <div className="grid grid-cols-2 gap-3">
                 <Stat label="HP" value={result.estimated_hp} />
                 <Stat label="TORQUE" value={result.estimated_torque} />
@@ -206,7 +215,7 @@ function SlotPicker({ slotKey, label, sourceTab, options, value, onChange, sourc
         type="button"
         data-testid={`build-slot-${slotKey}`}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center justify-between bg-zinc-900 border border-zinc-800 hover:border-zinc-700 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm text-left"
+        className="w-full flex items-center justify-between bg-zinc-900 border border-zinc-800 hover:border-zinc-700 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm text-left"
       >
         <div className="min-w-0 flex-1">
           <div className={`truncate ${value ? "text-white" : "text-zinc-500"}`}>
@@ -247,7 +256,7 @@ function SlotPicker({ slotKey, label, sourceTab, options, value, onChange, sourc
                   key={`${o.value}-${i}`}
                   data-testid={`build-option-${slotKey}-${i}`}
                   onClick={() => { onChange(o.value); setOpen(false); setFilter(""); }}
-                  className={`w-full text-left px-3 py-2 text-sm hover:bg-zinc-900 border-b border-zinc-900 ${value === o.value ? "bg-blue-950/40 text-blue-200" : "text-zinc-200"}`}
+                  className={`w-full text-left px-3 py-2 text-sm hover:bg-zinc-900 border-b border-zinc-900 ${value === o.value ? "bg-[#c5ff00]/10 text-[#d8ff7a]" : "text-zinc-200"}`}
                 >
                   <div className="mono truncate">{o.value}</div>
                   {o.details && <div className="text-[10px] text-zinc-500 truncate mt-0.5">{o.details}</div>}
@@ -270,7 +279,8 @@ function Stat({ label, value, pillCls }) {
   );
 }
 
-function SaveBuildBar({ spec, notes, result }) {
+function SaveBuildBar({ spec, notes, result, onRequireLogin }) {
+  const { user } = useAuth();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [makePublic, setMakePublic] = useState(true);
@@ -278,6 +288,7 @@ function SaveBuildBar({ spec, notes, result }) {
   const [saved, setSaved] = useState(null);
 
   const save = async () => {
+    if (!user) { onRequireLogin?.(); return; }
     if (!name.trim()) return;
     setSaving(true);
     try {
@@ -291,7 +302,7 @@ function SaveBuildBar({ spec, notes, result }) {
       setTimeout(() => setSaved(null), 4000);
       setName(""); setDescription("");
     } catch (e) {
-      alert(e?.response?.data?.detail || "Save failed");
+      toast.error(e?.response?.data?.detail || "Save failed");
     } finally { setSaving(false); }
   };
 
@@ -301,19 +312,30 @@ function SaveBuildBar({ spec, notes, result }) {
     </div>
   );
 
+  if (!user) return (
+    <div className="border border-[#c5ff00]/40 bg-[#c5ff00]/[0.06] p-4 rounded-sm text-center" data-testid="save-build-guest-prompt">
+      <div className="data-label text-zinc-500 mb-1">SAVE THIS BUILD</div>
+      <p className="text-sm text-zinc-300 mb-3">Sign in to save this build and publish it to the community.</p>
+      <button onClick={() => onRequireLogin?.()} data-testid="save-build-signin-btn"
+        className="inline-flex items-center justify-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] text-black font-bold px-5 py-2 rounded-sm text-sm transition-colors">
+        Sign in to save
+      </button>
+    </div>
+  );
+
   return (
     <div className="border border-zinc-800 bg-zinc-950 p-4 rounded-sm space-y-2">
       <div className="data-label text-zinc-500">SAVE THIS BUILD</div>
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="build name (e.g. 'Race-spec 212 oval kart')"
-        data-testid="build-name-input" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+        data-testid="build-name-input" className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm" />
       <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="describe the build (optional)" rows={2}
-        data-testid="build-description-input" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm outline-none rounded-sm resize-none" />
+        data-testid="build-description-input" className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm outline-none rounded-sm resize-none" />
       <label className="flex items-center gap-2 text-xs text-zinc-300">
-        <input type="checkbox" checked={makePublic} onChange={(e) => setMakePublic(e.target.checked)} className="accent-blue-500" data-testid="build-public-checkbox" />
+        <input type="checkbox" checked={makePublic} onChange={(e) => setMakePublic(e.target.checked)} className="accent-[#c5ff00]" data-testid="build-public-checkbox" />
         Publish to community
       </label>
       <button onClick={save} disabled={saving || !name.trim()} data-testid="save-build-btn"
-        className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white py-2 rounded-sm text-sm font-medium">
+        className="w-full bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black py-2 rounded-sm text-sm font-medium">
         {saving ? <span className="ticker mono">SAVING…</span> : (makePublic ? "Save & Publish" : "Save privately")}
       </button>
     </div>

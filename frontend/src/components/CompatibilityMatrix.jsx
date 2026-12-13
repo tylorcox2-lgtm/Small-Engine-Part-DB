@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { Graph, ArrowsClockwise, Sparkle, CheckCircle, Warning, XCircle, Question, Funnel } from "@phosphor-icons/react";
 
 const STATUS_META = {
@@ -21,6 +22,7 @@ const CATEGORY_LABEL = {
 };
 
 export default function CompatibilityMatrix() {
+  const { user } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [building, setBuilding] = useState(false);
@@ -67,11 +69,11 @@ export default function CompatibilityMatrix() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <Graph size={20} weight="fill" className="text-blue-400" />
+      <div className="border-b border-zinc-800 bg-zinc-950 px-4 sm:px-6 py-4 flex flex-wrap items-center gap-3 sticky top-0 z-10">
+        <Graph size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">COMPATIBILITY MATRIX</div>
-          <div className="text-xl font-bold tracking-tight">Pairwise fitment & interference</div>
+          <div className="text-lg sm:text-xl font-bold tracking-tight">Pairwise fitment & interference</div>
         </div>
         <div className="flex-1" />
         {data?.built && (
@@ -88,18 +90,18 @@ export default function CompatibilityMatrix() {
           <option value="all">all checks</option>
           <option value="issues_only">issues only</option>
         </select>
-        <button
+        {user?.role === "admin" && <button
           data-testid="compat-rebuild-btn"
           onClick={build}
           disabled={building}
-          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white px-4 py-2 rounded-sm text-sm font-medium"
+          className="inline-flex items-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black px-4 py-2 rounded-sm text-sm font-medium"
         >
           {building ? (
             <><ArrowsClockwise size={14} className="animate-spin" /> <span className="ticker mono">BUILDING…</span></>
           ) : (
             <><Sparkle size={14} weight="fill" /> {data?.built ? "Rebuild" : "Build matrix"}</>
           )}
-        </button>
+        </button>}
       </div>
 
       {error && (
@@ -113,9 +115,10 @@ export default function CompatibilityMatrix() {
           <div className="text-center py-16 text-zinc-500">
             <Graph size={48} className="mx-auto mb-4 text-zinc-700" />
             <div className="data-label text-zinc-500 mb-2">NO MATRIX BUILT YET</div>
-            <p className="text-sm max-w-md mx-auto">
-              Hit "Build matrix" — the agent will read your blocks/cranks/rods/pistons/cams/heads/valves/springs tabs,
-              run pairwise compatibility checks, and surface interference, clearance, and modification requirements.
+            <p className="text-sm max-w-md mx-auto px-4 break-words" data-testid="compat-empty-text">
+              {user?.role === "admin"
+                ? <>Hit "Build matrix" — the agent will read your blocks / cranks / rods / pistons / cams / heads / valves / springs tabs, run pairwise compatibility checks, and surface interference, clearance, and modification requirements.</>
+                : <>The fitment matrix is being prepared. Check back soon for part-to-part compatibility checks.</>}
             </p>
           </div>
         ) : (

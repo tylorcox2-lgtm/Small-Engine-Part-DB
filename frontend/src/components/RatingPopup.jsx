@@ -46,7 +46,7 @@ export default function RatingPopup() {
       <div className="bg-zinc-950 border border-zinc-700 rounded-sm max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between mb-4">
           <div>
-            <div className="data-label text-blue-400">QUICK FEEDBACK</div>
+            <div className="data-label text-[#c5ff00]">QUICK FEEDBACK</div>
             <h3 className="text-xl font-bold tracking-tight mt-1" style={{ fontFamily: "Chivo" }}>How's it going so far?</h3>
           </div>
           <button onClick={dismiss} className="text-zinc-500 hover:text-white" data-testid="rating-close-btn">
@@ -87,7 +87,7 @@ export default function RatingPopup() {
               onChange={(e) => setReview(e.target.value.slice(0, 200))}
               placeholder="What's working, what's not?"
               rows={3}
-              className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm outline-none rounded-sm resize-none"
+              className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm outline-none rounded-sm resize-none"
             />
             <div className="text-right text-xs mono text-zinc-500 mt-1">{review.length} / 200</div>
 
@@ -99,7 +99,7 @@ export default function RatingPopup() {
                 data-testid="rating-submit-btn"
                 onClick={submit}
                 disabled={sending || stars < 1}
-                className="flex-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white py-2 rounded-sm text-sm font-medium"
+                className="flex-1 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black py-2 rounded-sm text-sm font-medium"
               >
                 {sending ? <span className="ticker mono">SENDING…</span> : "Submit"}
               </button>

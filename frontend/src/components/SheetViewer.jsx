@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { toast } from "sonner";
 import { ArrowsClockwise, MagnifyingGlass, FloppyDisk, X, PencilSimple, FunnelSimple, Plus, MagicWand, Globe, Image as ImageIcon, ShieldCheck } from "@phosphor-icons/react";
 import DynoChart from "@/components/DynoChart";
 import { confidenceStyle, CONFIDENCE_TIERS } from "@/lib/confidence";
@@ -13,6 +15,7 @@ function isImageColumn(name) {
 
 function ImageCell({ url, onOpen, onDrop, uploading }) {
   const [dragging, setDragging] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const valid = url && URL_RE.test(url);
   return (
     <div
@@ -29,19 +32,18 @@ function ImageCell({ url, onOpen, onDrop, uploading }) {
       }`}
       style={{ width: 56, height: 56 }}
     >
-      {valid ? (
+      {valid && !imgError ? (
         <button onClick={() => onOpen(url)} className="block w-full h-full">
           <img
             src={url}
             alt="part"
             className="h-full w-full object-cover"
             loading="lazy"
-            onError={(e) => {
-              e.target.style.display = "none";
-              e.target.parentNode.innerHTML = `<span class='mono text-[9px] text-zinc-500 flex items-center justify-center w-full h-full'>broken</span>`;
-            }}
+            onError={() => setImgError(true)}
           />
         </button>
+      ) : valid && imgError ? (
+        <span className="mono text-[9px] text-zinc-500 flex items-center justify-center w-full h-full">broken</span>
       ) : (
         <div className="flex items-center justify-center w-full h-full text-zinc-700">
           <span className="text-[10px] mono">drop img</span>
@@ -49,7 +51,7 @@ function ImageCell({ url, onOpen, onDrop, uploading }) {
       )}
       {uploading && (
         <div className="absolute inset-0 bg-black/70 flex items-center justify-center">
-          <span className="ticker mono text-[9px] text-blue-300">UP</span>
+          <span className="ticker mono text-[9px] text-[#c5ff00]">UP</span>
         </div>
       )}
     </div>
@@ -57,6 +59,8 @@ function ImageCell({ url, onOpen, onDrop, uploading }) {
 }
 
 export default function SheetViewer({ tabName, onCreateApproval }) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -135,6 +139,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   }, [filtered, page]);
 
   const beginEdit = (row, col, value) => {
+    if (!isAdmin) return;
     setEditing({ row, col });
     setEditValue(value ?? "");
   };
@@ -195,18 +200,18 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {/* Header bar */}
-      <div className="border-b border-zinc-800 bg-zinc-950/80 px-6 py-4 flex items-center gap-4 sticky top-0 z-20">
-        <div className="min-w-0">
+      <div className="border-b border-zinc-800 bg-zinc-950/80 px-4 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center gap-3 sm:gap-4 sticky top-0 z-20">
+        <div className="min-w-0 w-full sm:w-auto">
           <div className="data-label text-zinc-500">CURRENT TAB</div>
-          <div className="text-xl font-bold tracking-tight mono text-white" style={{ fontFamily: "IBM Plex Mono" }}>
+          <div className="text-lg sm:text-xl font-bold tracking-tight mono text-white break-all" style={{ fontFamily: "IBM Plex Mono" }}>
             {tabName}
           </div>
         </div>
-        <div className="flex-1 flex items-center justify-end gap-3">
+        <div className="w-full sm:w-auto sm:flex-1 flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-3 min-w-0">
           <div className="text-xs mono text-zinc-500">
             {data ? `${filtered.length} / ${data.row_count} rows · ${data.headers.length} cols` : ""}
           </div>
-          <div className="flex items-center gap-2 border border-zinc-800 bg-zinc-900/40 px-2 py-1.5 rounded-sm w-72">
+          <div className="flex items-center gap-2 border border-zinc-800 bg-zinc-900/40 px-2 py-1.5 rounded-sm w-full sm:w-72">
             <MagnifyingGlass size={14} className="text-zinc-500" />
             <input
               data-testid="row-search-input"
@@ -231,7 +236,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             <option value="low_only">weak only</option>
             <option value="unverified">unverified only</option>
           </select>
-          <button
+          {isAdmin && <><button
             data-testid="find-images-btn"
             onClick={async () => {
               setFindingImages(true);
@@ -239,9 +244,9 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                 const r = await api.findImages({ tab: tabName, max_rows: 25, only_empty: true });
                 onCreateApproval?.();
                 await load();
-                alert(`${r.summary}\nImage column: ${r.image_column}`);
+                toast.success(r.summary, { description: `Image column: ${r.image_column}` });
               } catch (e) {
-                alert(e?.response?.data?.detail || "Find images failed");
+                toast.error(e?.response?.data?.detail || "Find images failed");
               } finally {
                 setFindingImages(false);
               }
@@ -260,7 +265,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-700 hover:bg-zinc-800 rounded-sm text-sm transition-colors"
           >
             <Plus size={14} /> New row
-          </button>
+          </button></>}
           <button
             data-testid="reload-tab-btn"
             onClick={load}
@@ -282,8 +287,8 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
       ) : !data ? null : (
         <>
           {Object.keys(metadata).length > 0 && (
-            <div className="border-b border-zinc-800 bg-zinc-950/60 px-6 py-2 flex items-center gap-3 text-xs">
-              <ShieldCheck size={12} className="text-blue-400" />
+            <div className="border-b border-zinc-800 bg-zinc-950/60 px-4 sm:px-6 py-2 flex flex-wrap items-center gap-3 text-xs">
+              <ShieldCheck size={12} className="text-[#c5ff00]" />
               <span className="data-label text-zinc-500">CONFIDENCE LEGEND</span>
               {CONFIDENCE_TIERS.map((t) => {
                 const count = Object.values(metadata).filter((m) => m.confidence === t.label).length;
@@ -318,13 +323,13 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             </thead>
             <tbody>
               {stagingRow && (
-                <tr className="bg-blue-950/20 border-b border-blue-900/40">
-                  <td className="px-3 py-2 text-blue-400 mono text-xs">NEW</td>
+                <tr className="bg-[#c5ff00]/10 border-b border-[#c5ff00]/30">
+                  <td className="px-3 py-2 text-[#c5ff00] mono text-xs">NEW</td>
                   {data.headers.map((h, j) => (
                     <td key={j} className="px-1 py-1 border-r border-zinc-900">
                       <input
                         data-testid={`new-row-input-${j}`}
-                        className="w-full bg-zinc-900 border border-zinc-800 px-2 py-1.5 text-sm mono outline-none focus:border-blue-500"
+                        className="w-full bg-zinc-900 border border-zinc-800 px-2 py-1.5 text-sm mono outline-none focus:border-[#c5ff00]"
                         value={newRow[j] ?? ""}
                         onChange={(e) => {
                           const next = [...newRow];
@@ -336,7 +341,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                   ))}
                   <td className="px-2">
                     <div className="flex gap-1">
-                      <button onClick={stageNewRow} className="px-2 py-1 bg-blue-600 hover:bg-blue-500 rounded-sm text-xs" data-testid="confirm-new-row-btn">
+                      <button onClick={stageNewRow} className="px-2 py-1 bg-[#c5ff00] hover:bg-[#d4ff3a] rounded-sm text-xs" data-testid="confirm-new-row-btn">
                         Stage
                       </button>
                       <button onClick={() => setStagingRow(false)} className="px-2 py-1 border border-zinc-700 hover:bg-zinc-800 rounded-sm text-xs">
@@ -386,10 +391,10 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                                   if (e.key === "Enter") stageEdit();
                                   if (e.key === "Escape") setEditing(null);
                                 }}
-                                className="flex-1 bg-zinc-900 border border-blue-500 px-2 py-1 text-xs mono outline-none"
+                                className="flex-1 bg-zinc-900 border border-[#c5ff00] px-2 py-1 text-xs mono outline-none"
                                 data-testid={`edit-input-${i}-${j}`}
                               />
-                              <button onClick={stageEdit} className="text-blue-400 hover:text-white" data-testid={`save-cell-${i}-${j}`}>
+                              <button onClick={stageEdit} className="text-[#c5ff00] hover:text-white" data-testid={`save-cell-${i}-${j}`}>
                                 <FloppyDisk size={14} />
                               </button>
                               <button onClick={() => setEditing(null)} className="text-zinc-500 hover:text-white">
@@ -416,7 +421,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                                   });
                                   onCreateApproval?.();
                                 } catch (e) {
-                                  alert(e?.response?.data?.detail || "Upload failed");
+                                  toast.error(e?.response?.data?.detail || "Upload failed");
                                 } finally {
                                   setUploadingCell(null);
                                 }
@@ -427,25 +432,25 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
                               <span className="truncate text-xs whitespace-pre-wrap break-words">
                                 {cell || <span className="text-zinc-700">—</span>}
                               </span>
-                              <PencilSimple
+                              {isAdmin && <PencilSimple
                                 size={11}
                                 className="opacity-0 group-hover:opacity-60 text-zinc-500"
-                              />
-                              {isBusy && <span className="ticker mono text-xs text-blue-400 ml-2">SAVING</span>}
+                              />}
+                              {isBusy && <span className="ticker mono text-xs text-[#c5ff00] ml-2">SAVING</span>}
                             </div>
                           )}
                         </td>
                       );
                     })}
                     <td className="px-2 py-1 border-r border-zinc-900 align-top">
-                      <button
+                      {isAdmin && <button
                         onClick={() => setResearchRow({ row, i, headers: data.headers })}
                         title="Deep research this row with the Curator"
                         className="text-zinc-600 hover:text-emerald-400 transition-colors"
                         data-testid={`research-row-${i}`}
                       >
                         <MagicWand size={14} weight="bold" />
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );
@@ -513,7 +518,7 @@ export default function SheetViewer({ tabName, onCreateApproval }) {
             target="_blank"
             rel="noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-6 left-1/2 -translate-x-1/2 mono text-xs text-blue-300 hover:text-blue-200 underline px-3 py-1 bg-zinc-900/80 border border-zinc-700 rounded-sm"
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 mono text-xs text-[#c5ff00] hover:text-[#d4ff3a] underline px-3 py-1 bg-zinc-900/80 border border-zinc-700 rounded-sm"
           >
             open original ↗
           </a>
@@ -584,7 +589,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
               value={extraQuery}
               onChange={(e) => setExtraQuery(e.target.value)}
               placeholder="e.g. ARC 8350 connecting rod specifications"
-              className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+              className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm"
               data-testid="research-extra-query-input"
             />
             <div className="text-[10px] text-zinc-600 mt-1">
@@ -605,7 +610,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
                       setUrls(next);
                     }}
                     placeholder="https://arcracing.com/products/..."
-                    className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm"
+                    className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm"
                     data-testid={`research-url-input-${i}`}
                   />
                   {urls.length > 1 && (
@@ -618,7 +623,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
               {urls.length < 5 && (
                 <button
                   onClick={() => setUrls([...urls, ""])}
-                  className="text-xs text-blue-400 hover:text-blue-300 mono"
+                  className="text-xs text-[#c5ff00] hover:text-[#d4ff3a] mono"
                   data-testid="research-add-url-btn"
                 >
                   + add another url
@@ -657,7 +662,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
                       <div key={i}>
                         <span className="text-zinc-500">{s.column}:</span>{" "}
                         <span className="text-zinc-300">{s.old || "(empty)"}</span> →{" "}
-                        <span className="text-blue-300">{s.new}</span>
+                        <span className="text-[#c5ff00]">{s.new}</span>
                       </div>
                     ))}
                   </div>
@@ -668,7 +673,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
                   <div className="data-label text-zinc-500 mb-2">SOURCES USED · {result.sources_used.length}</div>
                   <div className="space-y-1">
                     {result.sources_used.map((s, i) => (
-                      <a key={i} href={s.url} target="_blank" rel="noreferrer" className="block text-xs text-blue-400 hover:text-blue-300 truncate mono">
+                      <a key={i} href={s.url} target="_blank" rel="noreferrer" className="block text-xs text-[#c5ff00] hover:text-[#d4ff3a] truncate mono">
                         [{s.tier?.toUpperCase()}] {s.title || s.url}
                       </a>
                     ))}
@@ -677,7 +682,7 @@ function ResearchRowModal({ tabName, rowInfo, onClose, onStaged }) {
               )}
               <button
                 onClick={() => { onStaged(); }}
-                className="w-full bg-blue-600 hover:bg-blue-500 text-white py-2.5 rounded-sm font-medium"
+                className="w-full bg-[#c5ff00] hover:bg-[#d4ff3a] text-black py-2.5 rounded-sm font-medium"
                 data-testid="research-modal-done-btn"
               >
                 Done — open Approval Queue

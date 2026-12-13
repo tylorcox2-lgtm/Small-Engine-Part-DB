@@ -5,14 +5,14 @@ import { Check, X, ListChecks, ArrowsClockwise } from "@phosphor-icons/react";
 const CONF = {
   "OEM Verified": "border-emerald-500/50 text-emerald-300",
   "Manufacturer Verified": "border-emerald-500/50 text-emerald-300",
-  "Dyno Verified": "border-blue-500/50 text-blue-300",
+  "Dyno Verified": "border-[#c5ff00]/50 text-[#c5ff00]",
   "Community Verified": "border-yellow-500/50 text-yellow-300",
   Estimated: "border-orange-500/50 text-orange-300",
   Unverified: "border-red-500/50 text-red-300",
 };
 
 const STATUS_CLS = {
-  pending: "border-blue-500/40 text-blue-300",
+  pending: "border-[#c5ff00]/40 text-[#c5ff00]",
   applied: "border-emerald-500/40 text-emerald-300",
   rejected: "border-zinc-500/40 text-zinc-300",
 };
@@ -59,7 +59,7 @@ export default function ApprovalQueue({ onChange }) {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3">
-        <ListChecks size={20} weight="fill" className="text-blue-400" />
+        <ListChecks size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">APPROVAL QUEUE</div>
           <div className="text-xl font-bold tracking-tight mono">staged changes</div>
@@ -72,7 +72,7 @@ export default function ApprovalQueue({ onChange }) {
               data-testid={`approval-filter-${s}`}
               onClick={() => setFilter(s)}
               className={`px-3 py-1.5 text-xs mono uppercase transition-colors ${
-                filter === s ? "bg-blue-600 text-white" : "bg-zinc-950 text-zinc-400 hover:bg-zinc-900"
+                filter === s ? "bg-[#c5ff00] text-black" : "bg-zinc-950 text-zinc-400 hover:bg-zinc-900"
               }`}
             >
               {s}
@@ -136,7 +136,7 @@ export default function ApprovalQueue({ onChange }) {
                           {Object.entries(it.cell_updates).map(([k, v]) => (
                             <tr key={k} className="border-t border-zinc-800">
                               <td className="px-3 py-1.5 text-zinc-300">{k}</td>
-                              <td className="px-3 py-1.5 text-blue-300">{v}</td>
+                              <td className="px-3 py-1.5 text-[#c5ff00]">{v}</td>
                             </tr>
                           ))}
                         </tbody>

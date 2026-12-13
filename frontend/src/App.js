@@ -1,32 +1,23 @@
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import Landing from "@/pages/Landing";
 import Dashboard from "@/pages/Dashboard";
 
-function ProtectedRoute({ children }) {
-  const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#09090b] text-zinc-500 flex items-center justify-center mono">
-        <span className="ticker">LOADING SESSION…</span>
-      </div>
-    );
-  }
-  if (!user) return <Navigate to="/" replace />;
-  return children;
+function LoadingScreen({ label = "LOADING…" }) {
+  return (
+    <div className="min-h-screen bg-[#08090a] text-zinc-500 flex items-center justify-center mono">
+      <span className="ticker">{label}</span>
+    </div>
+  );
 }
 
-function PublicOnly({ children }) {
+// Login page — if already signed in, bounce back into the app.
+function LoginGate({ children }) {
   const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#09090b] text-zinc-500 flex items-center justify-center mono">
-        <span className="ticker">LOADING…</span>
-      </div>
-    );
-  }
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (loading) return <LoadingScreen />;
+  if (user) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -36,18 +27,14 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<PublicOnly><Landing /></PublicOnly>} />
-            <Route
-              path="/dashboard"
-              element={
-                <ProtectedRoute>
-                  <Dashboard />
-                </ProtectedRoute>
-              }
-            />
+            {/* The app is fully browsable without an account. */}
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/dashboard" element={<Navigate to="/" replace />} />
+            <Route path="/login" element={<LoginGate><Landing /></LoginGate>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
+        <Toaster theme="dark" position="bottom-right" mobileOffset={{ bottom: 84 }} richColors closeButton />
       </AuthProvider>
     </div>
   );

@@ -55,7 +55,7 @@ export default function DynoChart({ headers = [], rows = [] }) {
   return (
     <div className="border-b border-zinc-800 bg-zinc-950/60 px-6 py-5">
       <div className="flex items-center gap-3 mb-3">
-        <ChartLineUp size={18} weight="fill" className="text-blue-400" />
+        <ChartLineUp size={18} weight="fill" className="text-[#c5ff00]" />
         <div className="data-label text-zinc-500">DYNO CURVE</div>
         <div className="flex-1" />
         <div className="flex items-center gap-3 mono text-xs text-zinc-400">

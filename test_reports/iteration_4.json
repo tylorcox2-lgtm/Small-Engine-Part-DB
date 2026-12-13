@@ -1,0 +1,18 @@
+{
+  "summary": "Retest after iteration_3. Every item passes. The LLM is fixed: CLAUDE_MODEL=('anthropic','claude-sonnet-4-6') answers. The full backend suite passed 58/58 in 20s. FIX 1 (guest chat isolation through the httponly tl_guest cookie) passes: guest A sees 2 messages and guest B sees []. Logged-in chat works: 200, reply 'OK', and history holds 2 messages under the rider's user_id. A guest fetching the rider's session gets []. FIX 4 at 390px as a guest passes: mobile-tab-chat, chat-input and chat-send-btn give a real AI reply in the UI with no [error]. The header shows 'Claude · Sonnet 4.6', and the tl_guest cookie is set with HttpOnly and Secure. A Build-Help post returns a non-null ai_answer of 47 words. Code check: AI provider failures now raise 503 (server.py 773, 854, 926, 1108, 2003, 2492, 2947), and chat turns are saved with insert_many only after send_message succeeds. I used 4 live AI calls in total.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_build_help.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Upload-storage failures still return 502 (server.py 2638, 3595). Cloudflare replaces 502 bodies with its own HTML page, so think about using 503 there too.",
+    "The guest cookie is only set on a successful response. If the first guest call fails with 503 or 402, nothing is saved and a new token is minted next time. That is harmless now that saving waits for the AI to succeed.",
+    "3 orphaned guest user-only chat_messages rows from iteration_3 (before the fix) are still in the DB. Cleaning them up is optional."
+  ],
+  "updated_files": ["/app/backend/tests/test_build_help.py (added a print of the ai_answer word count only)"],
+  "success_rate": {"backend": "100% (58/58)", "frontend": "100%"},
+  "seed_data_creation": "The suite registered help_* riders. The test help_posts were deleted by the fixture (0 remain). There are a few complete guest and rider chat turns from the tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The LLM works with claude-sonnet-4-6. The guest chat cookie is tl_guest (32 hex characters). guest_usage had 10 rows at the end of this run. Clear it if you hit 429."
+}

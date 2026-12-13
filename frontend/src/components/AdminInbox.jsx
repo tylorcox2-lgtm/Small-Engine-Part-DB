@@ -31,7 +31,7 @@ export default function AdminInbox() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <TrayArrowDown size={22} weight="fill" className="text-blue-400" />
+        <TrayArrowDown size={22} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">ADMIN INBOX</div>
           <div className="text-xl font-bold tracking-tight">User feedback & reports</div>
@@ -53,7 +53,7 @@ export default function AdminInbox() {
             onClick={() => setTab(k)}
             data-testid={`inbox-tab-${k}`}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs mono rounded-sm transition-colors ${
-              tab === k ? "bg-blue-600 text-white" : "text-zinc-400 hover:bg-zinc-900"
+              tab === k ? "bg-[#c5ff00] text-black" : "text-zinc-400 hover:bg-zinc-900"
             }`}
           >
             <Icon size={12} weight={tab === k ? "fill" : "regular"} />
@@ -66,7 +66,7 @@ export default function AdminInbox() {
         {tab === "suggestions" && data.suggestions.map((s) => (
           <div key={s.id} className="border border-zinc-800 bg-zinc-950 rounded-sm p-4" data-testid={`suggestion-${s.id}`}>
             <div className="flex items-start gap-3">
-              <ChatTeardropDots size={16} weight="fill" className="text-blue-400 mt-0.5" />
+              <ChatTeardropDots size={16} weight="fill" className="text-[#c5ff00] mt-0.5" />
               <div className="flex-1 min-w-0">
                 <div className="text-sm text-zinc-100 leading-relaxed">{s.text}</div>
                 <div className="mt-2 flex items-center gap-3 text-[10px] mono text-zinc-500">
@@ -128,8 +128,8 @@ export default function AdminInbox() {
                     {c.column && <span> · col {c.column}</span>}
                   </div>
                 )}
-                {c.proposed_value && <div className="mt-1 mono text-xs text-blue-300">proposed: {c.proposed_value}</div>}
-                {c.source_url && <a href={c.source_url} target="_blank" rel="noreferrer" className="mt-1 block text-xs text-blue-400 hover:text-blue-300 truncate">source: {c.source_url}</a>}
+                {c.proposed_value && <div className="mt-1 mono text-xs text-[#c5ff00]">proposed: {c.proposed_value}</div>}
+                {c.source_url && <a href={c.source_url} target="_blank" rel="noreferrer" className="mt-1 block text-xs text-[#c5ff00] hover:text-[#d4ff3a] truncate">source: {c.source_url}</a>}
                 <div className="mt-2 text-[10px] mono text-zinc-500">{c.email} · {new Date(c.created_at).toLocaleString()}</div>
               </div>
               <select

@@ -138,7 +138,7 @@ export default function CuratorAgent({ tabs = [], onApprovalCreated }) {
                   value={draft.interval_minutes}
                   onChange={(e) => setDraft({ ...draft, interval_minutes: parseInt(e.target.value) || 30 })}
                   onBlur={() => save({ interval_minutes: draft.interval_minutes })}
-                  className="bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-sm text-sm mono w-24 outline-none focus:border-blue-500"
+                  className="bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-sm text-sm mono w-24 outline-none focus:border-[#c5ff00]"
                 />
                 <span className="text-sm text-zinc-400">minutes</span>
               </div>
@@ -154,7 +154,7 @@ export default function CuratorAgent({ tabs = [], onApprovalCreated }) {
                 value={draft.max_approvals_per_run}
                 onChange={(e) => setDraft({ ...draft, max_approvals_per_run: parseInt(e.target.value) || 3 })}
                 onBlur={() => save({ max_approvals_per_run: draft.max_approvals_per_run })}
-                className="bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-sm text-sm mono w-24 outline-none focus:border-blue-500"
+                className="bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-sm text-sm mono w-24 outline-none focus:border-[#c5ff00]"
               />
             </div>
 
@@ -198,9 +198,9 @@ export default function CuratorAgent({ tabs = [], onApprovalCreated }) {
             </div>
           </div>
 
-          <div className="border border-blue-900/40 bg-blue-950/20 p-4 rounded-sm flex gap-3">
-            <Lightbulb size={18} weight="fill" className="text-blue-400 flex-shrink-0 mt-0.5" />
-            <div className="text-xs text-blue-100 leading-relaxed">
+          <div className="border border-[#c5ff00]/30 bg-[#c5ff00]/10 p-4 rounded-sm flex gap-3">
+            <Lightbulb size={18} weight="fill" className="text-[#c5ff00] flex-shrink-0 mt-0.5" />
+            <div className="text-xs text-[#e8ffb0] leading-relaxed">
               The Curator NEVER writes directly to your sheet. Every proposed correction lands in the
               Approval Queue with engineering rationale, confidence rating, and source URLs. You stay in
               control.
@@ -251,7 +251,7 @@ export default function CuratorAgent({ tabs = [], onApprovalCreated }) {
           )}
 
           <div className="flex items-center gap-2">
-            <Brain size={16} className="text-blue-400" />
+            <Brain size={16} className="text-[#c5ff00]" />
             <div className="data-label text-zinc-500">RUN HISTORY · {runs.length}</div>
             <button onClick={load} className="ml-auto text-zinc-500 hover:text-white">
               <ArrowsClockwise size={14} className={loading ? "animate-spin" : ""} />
@@ -313,12 +313,12 @@ function RunCard({ run }) {
                   </div>
                   <div className="mono">
                     <span className="text-zinc-500">from</span> <span className="text-zinc-300">{String(a.old || "")}</span> →{" "}
-                    <span className="text-blue-300">{String(a.new || "")}</span>
+                    <span className="text-[#c5ff00]">{String(a.new || "")}</span>
                   </div>
                   {a.research_sources?.length > 0 && (
                     <div className="mono text-[10px] text-zinc-500 mt-1">
                       sources: {a.research_sources.map((u, j) => (
-                        <a key={j} href={u} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 mr-1.5 underline">
+                        <a key={j} href={u} target="_blank" rel="noreferrer" className="text-[#c5ff00] hover:text-[#d4ff3a] mr-1.5 underline">
                           [{j + 1}]
                         </a>
                       ))}

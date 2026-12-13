@@ -37,14 +37,14 @@ export function ProfileEditor() {
   return (
     <div className="flex-1 overflow-auto">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <User size={20} weight="fill" className="text-blue-400" />
+        <User size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">YOUR PROFILE</div>
           <div className="text-xl font-bold tracking-tight">Builder identity</div>
         </div>
         <div className="flex-1" />
         <button onClick={save} disabled={saving} data-testid="save-profile-btn"
-          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white px-4 py-2 rounded-sm text-sm font-medium">
+          className="inline-flex items-center gap-2 bg-[#c5ff00] hover:bg-[#d4ff3a] disabled:opacity-60 text-black px-4 py-2 rounded-sm text-sm font-medium">
           <FloppyDisk size={14} weight="fill" /> {saved ? "Saved ✓" : saving ? <span className="ticker mono">SAVING…</span> : "Save profile"}
         </button>
       </div>
@@ -52,37 +52,37 @@ export function ProfileEditor() {
       <div className="max-w-3xl mx-auto p-6 space-y-5">
         <Field label="DISPLAY NAME">
           <input value={draft.display_name || ""} onChange={(e) => setDraft({ ...draft, display_name: e.target.value })}
-            data-testid="profile-display-name" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+            data-testid="profile-display-name" className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm" />
         </Field>
         <Field label="BIO (160 chars)">
           <textarea value={draft.bio || ""} maxLength={160} onChange={(e) => setDraft({ ...draft, bio: e.target.value })}
-            data-testid="profile-bio" rows={3} className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm outline-none rounded-sm resize-none" />
+            data-testid="profile-bio" rows={3} className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm outline-none rounded-sm resize-none" />
         </Field>
         <div className="grid grid-cols-3 gap-3">
-          <Field label="CITY"><input value={draft.city || ""} onChange={(e) => setDraft({ ...draft, city: e.target.value })} className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" /></Field>
-          <Field label="STATE"><input value={draft.state || ""} onChange={(e) => setDraft({ ...draft, state: e.target.value })} className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" /></Field>
-          <Field label="COUNTRY"><input value={draft.country || ""} onChange={(e) => setDraft({ ...draft, country: e.target.value })} className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" /></Field>
+          <Field label="CITY"><input value={draft.city || ""} onChange={(e) => setDraft({ ...draft, city: e.target.value })} className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm" /></Field>
+          <Field label="STATE"><input value={draft.state || ""} onChange={(e) => setDraft({ ...draft, state: e.target.value })} className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm" /></Field>
+          <Field label="COUNTRY"><input value={draft.country || ""} onChange={(e) => setDraft({ ...draft, country: e.target.value })} className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm" /></Field>
         </div>
         <Field label="ENGINES YOU OWN (comma separated)">
           <input value={(draft.engine_types || []).join(", ")} onChange={(e) => setDraft({ ...draft, engine_types: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })}
-            placeholder="e.g. Predator 212 Hemi, GX390" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+            placeholder="e.g. Predator 212 Hemi, GX390" className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#c5ff00] px-3 py-2 text-sm mono outline-none rounded-sm" />
         </Field>
         <Field label="VEHICLES">
           <div className="flex flex-wrap gap-2">{VEHICLES.map((v) => (
             <button key={v} onClick={() => setDraft({ ...draft, vehicles: toggle(draft.vehicles || [], v) })}
-              className={`px-3 py-1.5 text-xs mono border rounded-sm ${(draft.vehicles || []).includes(v) ? "border-blue-500 bg-blue-950/40 text-blue-200" : "border-zinc-700 text-zinc-400 hover:border-zinc-500"}`}>{v}</button>
+              className={`px-3 py-1.5 text-xs mono border rounded-sm ${(draft.vehicles || []).includes(v) ? "border-[#c5ff00] bg-[#c5ff00]/10 text-[#d8ff7a]" : "border-zinc-700 text-zinc-400 hover:border-zinc-500"}`}>{v}</button>
           ))}</div>
         </Field>
         <Field label="SKILL LEVEL">
           <div className="flex gap-2">{SKILL.map((s) => (
             <button key={s} onClick={() => setDraft({ ...draft, skill_level: s })}
-              className={`px-3 py-1.5 text-xs mono uppercase border rounded-sm ${draft.skill_level === s ? "border-blue-500 bg-blue-950/40 text-blue-200" : "border-zinc-700 text-zinc-400"}`}>{s}</button>
+              className={`px-3 py-1.5 text-xs mono uppercase border rounded-sm ${draft.skill_level === s ? "border-[#c5ff00] bg-[#c5ff00]/10 text-[#d8ff7a]" : "border-zinc-700 text-zinc-400"}`}>{s}</button>
           ))}</div>
         </Field>
         <Field label="RIDING STYLES">
           <div className="flex flex-wrap gap-2">{STYLES.map((v) => (
             <button key={v} onClick={() => setDraft({ ...draft, riding_styles: toggle(draft.riding_styles || [], v) })}
-              className={`px-3 py-1.5 text-xs mono border rounded-sm ${(draft.riding_styles || []).includes(v) ? "border-blue-500 bg-blue-950/40 text-blue-200" : "border-zinc-700 text-zinc-400"}`}>{v}</button>
+              className={`px-3 py-1.5 text-xs mono border rounded-sm ${(draft.riding_styles || []).includes(v) ? "border-[#c5ff00] bg-[#c5ff00]/10 text-[#d8ff7a]" : "border-zinc-700 text-zinc-400"}`}>{v}</button>
           ))}</div>
         </Field>
       </div>
@@ -123,15 +123,15 @@ useEffect(() => {
   return (
     <div className="flex-1 overflow-auto">
       <div className="border-b border-zinc-800 bg-zinc-950 px-6 py-4 flex items-center gap-3 sticky top-0 z-10">
-        <Users size={20} weight="fill" className="text-blue-400" />
+        <Users size={20} weight="fill" className="text-[#c5ff00]" />
         <div>
           <div className="data-label text-zinc-500">COMMUNITY</div>
           <div className="text-xl font-bold tracking-tight">Builds & builders</div>
         </div>
         <div className="flex-1" />
         <div className="flex border border-zinc-800 rounded-sm overflow-hidden">
-          <button onClick={() => setTab("builds")} className={`px-3 py-1.5 text-xs mono uppercase ${tab === "builds" ? "bg-blue-600 text-white" : "text-zinc-400"}`}>Builds · {builds.length}</button>
-          <button onClick={() => setTab("builders")} className={`px-3 py-1.5 text-xs mono uppercase ${tab === "builders" ? "bg-blue-600 text-white" : "text-zinc-400"}`}>Builders · {profiles.length}</button>
+          <button onClick={() => setTab("builds")} className={`px-3 py-1.5 text-xs mono uppercase ${tab === "builds" ? "bg-[#c5ff00] text-black" : "text-zinc-400"}`}>Builds · {builds.length}</button>
+          <button onClick={() => setTab("builders")} className={`px-3 py-1.5 text-xs mono uppercase ${tab === "builders" ? "bg-[#c5ff00] text-black" : "text-zinc-400"}`}>Builders · {profiles.length}</button>
         </div>
         <button onClick={load} className="text-zinc-500 hover:text-white p-1.5 border border-zinc-800 rounded-sm"><ArrowsClockwise size={14} className={loading ? "animate-spin" : ""} /></button>
       </div>
@@ -141,9 +141,9 @@ useEffect(() => {
         {tab === "builds" && builds.map((b) => (
           <div key={b.id} className="border border-zinc-800 bg-zinc-950 p-4 rounded-sm hover:border-zinc-600 transition-colors">
             <div className="flex items-start gap-3 mb-2">
-              <img src={b.author?.avatar_url || "https://placehold.co/40x40/27272a/71717a?text=?"} alt="" className="h-8 w-8 rounded-sm border border-zinc-800" />
+              <img src={b.author?.avatar_url || "https://placehold.co/40x40/16181a/c5ff00?text=?"} alt="" className="h-8 w-8 rounded-sm border border-zinc-800" />
               <div className="flex-1 min-w-0">
-                <button onClick={() => onOpenProfile?.(b.user_id)} className="text-xs mono text-blue-400 hover:text-blue-300 truncate">{b.author?.display_name}</button>
+                <button onClick={() => onOpenProfile?.(b.user_id)} className="text-xs mono text-[#c5ff00] hover:text-[#d4ff3a] truncate">{b.author?.display_name}</button>
                 <div className="text-[10px] text-zinc-500 mono">{new Date(b.created_at).toLocaleDateString()}</div>
               </div>
             </div>
@@ -172,14 +172,14 @@ function BuilderCard({ p, onOpen }) {
   return (
     <button onClick={() => onOpen?.(p.user_id)} className="text-left border border-zinc-800 bg-zinc-950 p-4 rounded-sm hover:border-zinc-600 transition-colors">
       <div className="flex items-start gap-3">
-        <img src={p.avatar_url || "https://placehold.co/48x48/27272a/71717a?text=?"} alt="" className="h-12 w-12 rounded-sm border border-zinc-800" />
+        <img src={p.avatar_url || "https://placehold.co/48x48/16181a/c5ff00?text=?"} alt="" className="h-12 w-12 rounded-sm border border-zinc-800" />
         <div className="flex-1 min-w-0">
           <div className="font-bold text-sm truncate">{p.display_name}</div>
           {p.city && <div className="text-[10px] text-zinc-500 mono flex items-center gap-1"><MapPin size={10} />{p.city}</div>}
           {p.bio && <div className="text-xs text-zinc-400 mt-1 line-clamp-2">{p.bio}</div>}
           <div className="flex flex-wrap gap-1 mt-2">
             {p.skill_level && <span className="text-[9px] mono uppercase px-1.5 py-0.5 border border-zinc-700 text-zinc-300 rounded-sm">{p.skill_level}</span>}
-            {(p.vehicles || []).slice(0, 2).map((v) => <span key={v} className="text-[9px] mono px-1.5 py-0.5 border border-blue-900/50 text-blue-300 rounded-sm">{v}</span>)}
+            {(p.vehicles || []).slice(0, 2).map((v) => <span key={v} className="text-[9px] mono px-1.5 py-0.5 border border-[#c5ff00]/30 text-[#c5ff00] rounded-sm">{v}</span>)}
           </div>
           <div className="text-[10px] text-zinc-500 mono mt-1.5">{p.followers_count} followers</div>
         </div>
@@ -188,7 +188,8 @@ function BuilderCard({ p, onOpen }) {
   );
 }
 
-export function PublicProfileView({ uid, onBack }) {
+export function PublicProfileView({ uid, onBack, onRequireLogin }) {
+  const { user } = useAuth();
   const [p, setP] = useState(null);
   const [builds, setBuilds] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -203,6 +204,7 @@ useEffect(() => {
 }, []);
 
   const toggleFollow = async () => {
+    if (!user) { onRequireLogin?.(); return; }
     setBusy(true);
     try {
       if (p.is_following) await api.unfollow(uid); else await api.follow(uid);
@@ -218,13 +220,13 @@ useEffect(() => {
         <button onClick={onBack} className="text-zinc-500 hover:text-white text-xs mono">← community</button>
         <div className="flex-1" />
         <button onClick={toggleFollow} disabled={busy} data-testid="follow-btn"
-          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-sm text-sm font-medium ${p.is_following ? "border border-zinc-700 text-zinc-300 hover:bg-zinc-800" : "bg-blue-600 hover:bg-blue-500 text-white"}`}>
+          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-sm text-sm font-medium ${p.is_following ? "border border-zinc-700 text-zinc-300 hover:bg-zinc-800" : "bg-[#c5ff00] hover:bg-[#d4ff3a] text-black"}`}>
           {p.is_following ? <><UserCircleMinus size={14} /> Following</> : <><UserCirclePlus size={14} /> Follow</>}
         </button>
       </div>
       <div className="max-w-3xl mx-auto p-6">
         <div className="flex items-start gap-4 mb-6">
-          <img src={p.avatar_url || "https://placehold.co/96x96/27272a/71717a?text=?"} className="h-24 w-24 rounded-sm border border-zinc-800" alt="" />
+          <img src={p.avatar_url || "https://placehold.co/96x96/16181a/c5ff00?text=?"} className="h-24 w-24 rounded-sm border border-zinc-800" alt="" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-2xl font-bold" style={{ fontFamily: "Chivo" }}>{p.display_name}</h2>
@@ -242,7 +244,7 @@ useEffect(() => {
         {p.engine_types?.length > 0 && (
           <div className="mb-4">
             <div className="data-label text-zinc-500 mb-1">ENGINES</div>
-            <div className="flex flex-wrap gap-1.5">{p.engine_types.map((e) => <span key={e} className="text-xs mono px-2 py-1 border border-blue-900/50 text-blue-300 rounded-sm bg-blue-950/20">{e}</span>)}</div>
+            <div className="flex flex-wrap gap-1.5">{p.engine_types.map((e) => <span key={e} className="text-xs mono px-2 py-1 border border-[#c5ff00]/30 text-[#c5ff00] rounded-sm bg-[#c5ff00]/10">{e}</span>)}</div>
           </div>
         )}
         {p.riding_styles?.length > 0 && (
