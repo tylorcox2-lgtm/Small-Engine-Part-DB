@@ -3208,6 +3208,13 @@ class ProfileIn(BaseModel):
     skill_level: Optional[str] = None  # beginner | intermediate | advanced | pro
     riding_styles: list[str] = []  # drag, oval, trail, street, kart
     social_links: dict = {}  # {youtube: "...", instagram: "...", facebook: "..."}
+    # --- Builder/shop directory (stage 1: profile fields only, no geocoding/search yet) ---
+    account_type: Optional[str] = None  # "builder" | "shop"
+    shop_name: Optional[str] = None  # only meaningful when account_type == "shop"
+    specialties: list[str] = []  # e.g. ["welding", "porting", "dyno tuning", "electrical"]
+    open_to_builds: Optional[bool] = None  # willing to take on builds/work for others
+    website: Optional[str] = None
+    phone: Optional[str] = None
 
 
 @app.get("/api/profile/me")
@@ -3265,6 +3272,12 @@ async def profile_public(uid: str, user: dict = Depends(current_user)):
         "skill_level": p.get("skill_level"),
         "riding_styles": p.get("riding_styles", []),
         "social_links": p.get("social_links", {}),
+        "account_type": p.get("account_type"),
+        "shop_name": p.get("shop_name"),
+        "specialties": p.get("specialties", []),
+        "open_to_builds": p.get("open_to_builds"),
+        "website": p.get("website"),
+        "phone": p.get("phone"),
         "role": u.get("role"),
         "followers_count": followers,
         "following_count": following,
@@ -3293,10 +3306,15 @@ async def profile_browse(limit: int = 50, user: dict = Depends(current_user)):
             "avatar_url": p.get("avatar_url") or u.get("picture"),
             "bio": p.get("bio"),
             "city": p.get("city"),
+            "state": p.get("state"),
             "skill_level": p.get("skill_level"),
             "engine_types": p.get("engine_types", [])[:3],
             "vehicles": p.get("vehicles", []),
             "followers_count": followers,
+            "account_type": p.get("account_type"),
+            "shop_name": p.get("shop_name"),
+            "specialties": p.get("specialties", []),
+            "open_to_builds": p.get("open_to_builds"),
         })
     return {"items": out}
 
