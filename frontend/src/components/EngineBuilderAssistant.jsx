@@ -142,6 +142,9 @@ export default function EngineBuilderAssistant({ onSwitchToBuildLab }) {
 
   const updatePart = (key, value) => {
     setSpec((s) => ({ ...s, [key]: value }));
+    // Any change to the spec invalidates a previously-computed estimate so Results re-runs.
+    setResult(null);
+    setResultError(null);
     if (currentPartStep && currentPartStep.key === key) {
       fetchExplanation(currentPartStep.key, currentPartStep.label, value, priorSpecFor(key));
     }
@@ -282,7 +285,6 @@ export default function EngineBuilderAssistant({ onSwitchToBuildLab }) {
               explSource={explSource}
               onBack={back}
               onNext={next}
-              isFirst={screen === 1}
             />
           )}
 
@@ -295,7 +297,11 @@ export default function EngineBuilderAssistant({ onSwitchToBuildLab }) {
               explLoading={explLoading}
               explSource={explSource}
               notes={notes}
-              setNotes={setNotes}
+              setNotes={(v) => {
+                setNotes(v);
+                setResult(null);
+                setResultError(null);
+              }}
               onBack={back}
               onNext={next}
             />
@@ -399,7 +405,6 @@ function PartStepScreen({
   explSource,
   onBack,
   onNext,
-  isFirst,
 }) {
   return (
     <div className="grid lg:grid-cols-2 gap-6">
@@ -425,8 +430,7 @@ function PartStepScreen({
           <button
             data-testid="builder-back-btn"
             onClick={onBack}
-            disabled={isFirst}
-            className="inline-flex items-center gap-2 text-zinc-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed px-3 py-2 text-sm"
+            className="inline-flex items-center gap-2 text-zinc-400 hover:text-white px-3 py-2 text-sm"
           >
             <ArrowLeft size={14} /> Back
           </button>
