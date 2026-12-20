@@ -203,6 +203,18 @@ class BuildEstimate(BaseModel):
     confidence: str
 
 
+class BuilderExplainIn(BaseModel):
+    step_key: str
+    step_label: str
+    selected_value: Optional[str] = None
+    spec_so_far: dict[str, str] = {}
+
+
+class BuilderExplainOut(BaseModel):
+    explanation: str
+    source: str = "ai"  # "ai" or "fallback"
+
+
 class ApprovalCreate(BaseModel):
     tab_name: str
     row_index: int  # 1-based row in sheet (excluding header) — None for new rows
@@ -889,6 +901,185 @@ async def ai_build(payload: BuildSpec, user: dict = Depends(current_user)):
         )
 
 
+# ---- Engine Builder Assistant (guided, step-by-step teaching flow) ----
+BUILDER_TEACH_INSTRUCTION = (
+    "You are a patient, encouraging small-engine teacher helping a complete beginner build a "
+    "single-cylinder engine (Honda GX/Predator/Tillotson/clone style, 79cc-420cc) one part at a "
+    "time, in a fixed build order, so they walk away actually understanding how the engine works. "
+    "For the CURRENT step, write a short explanation in plain English, around 80-150 words, as a "
+    "couple of short paragraphs with no markdown headers, bullet characters, or JSON. Cover, in "
+    "this order: "
+    "(1) what this part physically is and the specific job it does while the engine is running; "
+    "(2) why it has to be picked at THIS point in the order -- what it depends on from parts "
+    "already chosen earlier in the build, and what it will lock in or constrain for parts still to "
+    "come; "
+    "(3) only if the user has already picked a specific part for this step, one extra sentence on "
+    "how that particular choice fits with (or risks clashing with) what's already in the build. "
+    "Be concrete and specific to the actual parts named in the build-so-far, never generic filler "
+    "text. Never invent specific measurements, flow numbers or part numbers that were not given to "
+    "you -- speak in principles when you don't have the exact figure."
+)
+
+BUILDER_STEP_FALLBACK = {
+    "block": (
+        "The block is the foundation of the engine -- it's the cylinder, the crankcase, and the "
+        "mounting points for everything else, all in one casting. Every other part you pick from "
+        "here on has to physically fit and be rated for this specific block, which is why it's the "
+        "very first choice: it sets the bore size, deck height, and overall architecture that the "
+        "rest of the build has to match."
+    ),
+    "crankshaft": (
+        "The crankshaft turns the up-and-down motion of the piston into the spinning motion that "
+        "drives the output shaft. Stock cranks are reliable but limited in RPM and stroke; "
+        "aftermarket and stroker cranks change the stroke length (and therefore displacement and "
+        "powerband) and need a rod, piston, and often a taller block to match -- which is why this "
+        "comes right after the block, before anything else is sized."
+    ),
+    "camshaft": (
+        "The camshaft controls exactly when the intake and exhaust valves open and close, and for "
+        "how long. A wilder cam moves the powerband higher up in the RPM range but can need "
+        "stiffer valve springs and a different flywheel/clutch setup to stay reliable -- so it's "
+        "picked early, right after the bottom end, because it drives several of the choices coming "
+        "later in valvetrain and gearing."
+    ),
+    "flywheel": (
+        "The flywheel stores rotational energy to smooth out the power pulses of a single-cylinder "
+        "engine and carries the ignition magnets. A lighter flywheel lets the engine rev up faster "
+        "(good for a racier cam) but makes low-RPM power feel weaker and can make the clutch "
+        "engagement more abrupt, so it's chosen with the camshaft's powerband already in mind."
+    ),
+    "ignition": (
+        "The ignition coil fires the spark plug at the right instant to ignite the air/fuel "
+        "mixture. A performance coil with the right timing curve matters more as compression and "
+        "RPM go up, so it's matched to the bottom end and cam you've already chosen rather than "
+        "picked in isolation."
+    ),
+    "rod": (
+        "The connecting rod links the piston to the crankshaft's rod journal. Its length and "
+        "strength have to match the crank's stroke and journal size exactly, and a stronger rod is "
+        "what lets you safely rev higher or run more compression -- which is why it's picked right "
+        "after the crank, before the piston."
+    ),
+    "piston": (
+        "The piston is what the combustion pressure actually pushes on, and its dome shape, "
+        "compression height, and wrist-pin size have to match the rod and block you've already "
+        "picked (and will set your final compression ratio together with the head). Getting this "
+        "wrong is the single most common source of piston-to-valve or deck-height problems, which "
+        "is why it comes right after the rod."
+    ),
+    "head": (
+        "The cylinder head seals the top of the combustion chamber and holds the valves, springs, "
+        "and ports that control airflow in and out. Its combustion-chamber volume combines with "
+        "the piston you just picked to set your actual compression ratio, and its port size has to "
+        "work with the cam and carb choices still to come."
+    ),
+    "valves": (
+        "The valves open and close to let air/fuel in and exhaust out. Bigger valves can flow more "
+        "air (more top-end power) but have to physically fit the head you picked without hitting "
+        "the piston at the exact lift and timing your camshaft commands -- so valve sizing is "
+        "checked against both of those earlier choices."
+    ),
+    "valve_springs": (
+        "Valve springs close the valves against the cam's lobes, and the retainers, keepers, and "
+        "lash caps are the small hardware that actually locks the spring onto the valve stem and "
+        "sets the valve lash (clearance). A wilder cam needs stiffer springs and often different "
+        "retainers to keep the valve from 'floating' (bouncing open) at high RPM, so this is sized "
+        "directly off the camshaft you already chose."
+    ),
+    "rockers": (
+        "Rocker arms pivot to transfer the pushrod's motion into valve movement, often with a "
+        "ratio that multiplies the cam's lift. Higher-ratio rockers increase effective valve lift "
+        "without changing the cam, but they also increase stress on the valve springs and pushrods "
+        "you're about to pick, so they're chosen with the cam and springs already in mind."
+    ),
+    "pushrods": (
+        "Pushrods transmit the cam's motion up to the rocker arms. Their length has to match the "
+        "exact stack-up of block, cam, lifter, and head you've already chosen, and stiffer "
+        "(hardened or larger-diameter) pushrods resist flexing at high RPM when stiffer valve "
+        "springs are in play -- which is why pushrods are the last valvetrain piece to be picked."
+    ),
+    "carburetor": (
+        "The carburetor meters the air/fuel mixture the engine burns. Its size (venturi diameter) "
+        "needs to roughly match the engine's displacement and the head/cam's airflow potential -- "
+        "too big and it hurts low-end throttle response, too small and it chokes the top end you "
+        "just built for."
+    ),
+    "exhaust": (
+        "The exhaust lets spent gases escape and, through its pipe length and diameter, actually "
+        "tunes the engine's powerband by timing pressure waves that help pull the next charge in. "
+        "It's matched to the cam and carb so the whole intake-to-exhaust airflow path works "
+        "together instead of fighting itself."
+    ),
+    "cosmetic": (
+        "These last choices -- side cover, valve cover, intake manifold finish, and exhaust style "
+        "-- are about looks rather than performance, so they're saved for the end: everything "
+        "mechanical is already locked in, so now you're just picking the finish and styling that "
+        "fits your build's theme."
+    ),
+}
+
+
+def _builder_fallback_text(step_key: str) -> str:
+    return BUILDER_STEP_FALLBACK.get(
+        step_key,
+        "This part plays an important role in how the engine runs -- pick it based on your build "
+        "goals, budget, and how it needs to work with the parts you've already chosen.",
+    )
+
+
+@app.post("/api/ai/builder_explain", response_model=BuilderExplainOut)
+async def builder_explain(payload: BuilderExplainIn, user: dict = Depends(current_user)):
+    owner_id = await data_owner_id(user)
+    sheet = await db.user_sheets.find_one({"user_id": owner_id}, {"_id": 0})
+
+    context_block = ""
+    keywords = BUILD_SLOT_TABS.get(payload.step_key)
+    if sheet and keywords:
+        tab_name = _find_tab(sheet.get("tabs", []), keywords)
+        if tab_name:
+            cache = await db.sheet_cache.find_one(
+                {"user_id": owner_id, "tab": tab_name}, {"_id": 0}
+            )
+            if cache and cache.get("headers"):
+                context_block = (
+                    f"\n\nReference data from the '{tab_name}' tab (ground your explanation in "
+                    f"this real data where relevant, don't dump it verbatim):\n"
+                    + _condense(cache["headers"], cache["rows"], max_rows=15)
+                )
+
+    spec_lines = "\n".join(f"- {k}: {v}" for k, v in payload.spec_so_far.items() if v) or (
+        "(nothing chosen yet -- this is the first part of the build)"
+    )
+    if payload.selected_value:
+        selected_line = f"\n\nThe user just selected for this step: {payload.selected_value}"
+    else:
+        selected_line = (
+            "\n\nThe user has not picked a specific part for this step yet -- explain the "
+            "category and what to look for in general."
+        )
+
+    prompt = (
+        f"Current step: {payload.step_label} (key: {payload.step_key})\n\n"
+        f"Parts already chosen earlier in this build, in order:\n{spec_lines}"
+        f"{selected_line}"
+        f"{context_block}"
+    )
+
+    chat = _make_chat(
+        f"builder-{user['user_id']}-{uuid.uuid4()}",
+        f"{SYSTEM_BASE}\n\n{BUILDER_TEACH_INSTRUCTION}",
+    )
+    try:
+        raw = await chat.send_message(UserMessage(text=prompt))
+        text = raw if isinstance(raw, str) else str(raw)
+        text = text.strip()
+        if not text:
+            raise ValueError("empty response")
+        return BuilderExplainOut(explanation=text, source="ai")
+    except Exception:
+        return BuilderExplainOut(explanation=_builder_fallback_text(payload.step_key), source="fallback")
+
+
 # ---- Research (web + LLM synthesis) ----
 async def _ddg_search(
     query: str, max_results: int = 5, site_filters: Optional[list[str]] = None
@@ -1226,6 +1417,36 @@ BUILD_SLOT_PRESETS = {
         "Pulling tractor",
         "Lawnmower racing",
         "Generator / industrial",
+    ],
+    "side_cover": [
+        "Stock stamped-steel side cover",
+        "Billet aluminum side cover (natural)",
+        "Billet aluminum side cover (anodized color)",
+        "Clear/sight-window side cover",
+        "Custom painted or powder-coated side cover",
+    ],
+    "valve_cover": [
+        "Stock plastic valve cover",
+        "Stock stamped-steel valve cover",
+        "Billet aluminum valve cover (natural)",
+        "Billet aluminum valve cover (anodized color)",
+        "Chrome valve cover",
+        "Custom painted or powder-coated valve cover",
+    ],
+    "intake_manifold": [
+        "Stock cast intake manifold",
+        "Billet aluminum intake manifold (natural)",
+        "Billet aluminum intake manifold (anodized color)",
+        "Velocity-stack / open-element intake",
+        "Custom painted or powder-coated intake manifold",
+    ],
+    "exhaust_finish": [
+        "Raw/natural steel",
+        "Ceramic-coated (black)",
+        "Ceramic-coated (color)",
+        "Chrome",
+        "Brushed or polished stainless",
+        "High-temp painted (color)",
     ],
 }
 

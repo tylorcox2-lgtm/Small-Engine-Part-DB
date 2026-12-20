@@ -64,6 +64,7 @@ export const api = {
   reject: (id) => client.post(`/approvals/${id}/reject`).then((r) => r.data),
 
   partsOptions: () => client.get("/parts/options").then((r) => r.data),
+  builderExplain: (payload) => client.post("/ai/builder_explain", payload).then((r) => r.data),
 
   agentStatus: () => client.get("/agent/status").then((r) => r.data),
   agentSettings: (payload) => client.post("/agent/settings", payload).then((r) => r.data),

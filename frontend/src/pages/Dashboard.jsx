@@ -7,6 +7,7 @@ import AuditPanel from "@/components/AuditPanel";
 import ChatPanel from "@/components/ChatPanel";
 import ApprovalQueue from "@/components/ApprovalQueue";
 import BuildConfigurator from "@/components/BuildConfigurator";
+import EngineBuilderAssistant from "@/components/EngineBuilderAssistant";
 import CuratorAgent from "@/components/CuratorAgent";
 import ConfidenceHeatmap from "@/components/ConfidenceHeatmap";
 import CompatibilityMatrix from "@/components/CompatibilityMatrix";
@@ -15,7 +16,7 @@ import SuggestionBox from "@/components/SuggestionBox";
 import RatingPopup from "@/components/RatingPopup";
 import ConnectSheet from "@/components/ConnectSheet";
 import { ProfileEditor, CommunityBrowse, PublicProfileView } from "@/components/Social";
-import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users } from "@phosphor-icons/react";
+import { Robot, ShieldCheck, Graph, TrayArrowDown, Crown, User, Users, GraduationCap } from "@phosphor-icons/react";
 
 const VIEWS_ALL = {
   data: { label: "Build DB", icon: Database, viewer: true },
@@ -23,6 +24,7 @@ const VIEWS_ALL = {
   profile: { label: "My Profile", icon: User, viewer: true },
   heatmap: { label: "Confidence", icon: ShieldCheck, viewer: true },
   compat: { label: "Compatibility", icon: Graph, viewer: true },
+  builder: { label: "Builder Assistant", icon: GraduationCap, viewer: true },
   build: { label: "Build Lab", icon: GitFork, viewer: true },
   chat: { label: "Assistant", icon: ChatCircleDots, viewer: true },
   audit: { label: "AI Audit", icon: Brain, viewer: false },
@@ -237,6 +239,7 @@ export default function Dashboard() {
           />
         )}
         {view === "build" && <BuildConfigurator />}
+        {view === "builder" && <EngineBuilderAssistant onSwitchToBuildLab={() => setView("build")} />}
         {view === "community" && (
           viewingProfile
             ? <PublicProfileView uid={viewingProfile} onBack={() => setViewingProfile(null)} />
