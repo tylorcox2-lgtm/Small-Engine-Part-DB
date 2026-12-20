@@ -6,6 +6,7 @@ import { User, Users, MapPin, Wrench, FloppyDisk, UserCirclePlus, UserCircleMinu
 const SKILL = ["beginner", "intermediate", "advanced", "pro"];
 const VEHICLES = ["Mini bike", "Go-kart", "Drag kart", "Oval kart", "Lawn mower", "Off-road bike"];
 const STYLES = ["drag", "oval", "trail", "street", "kart sprint", "kart oval", "off-road", "pulling"];
+const SPECIALTIES = ["welding", "fabrication", "engine porting", "carb tuning", "dyno tuning", "electrical", "paint/powder coat", "machining"];
 
 export function ProfileEditor() {
   const [draft, setDraft] = useState(null);
@@ -25,6 +26,9 @@ export function ProfileEditor() {
         engine_types: draft.engine_types || [], vehicles: draft.vehicles || [],
         skill_level: draft.skill_level, riding_styles: draft.riding_styles || [],
         social_links: draft.social_links || {},
+        account_type: draft.account_type, shop_name: draft.shop_name,
+        specialties: draft.specialties || [], open_to_builds: draft.open_to_builds,
+        website: draft.website, phone: draft.phone,
       });
       setSaved(true); setTimeout(() => setSaved(false), 2000);
     } finally { setSaving(false); }
@@ -85,6 +89,54 @@ export function ProfileEditor() {
               className={`px-3 py-1.5 text-xs mono border rounded-sm ${(draft.riding_styles || []).includes(v) ? "border-blue-500 bg-blue-950/40 text-blue-200" : "border-zinc-700 text-zinc-400"}`}>{v}</button>
           ))}</div>
         </Field>
+
+        <div className="border-t border-zinc-800 pt-5">
+          <div className="data-label text-zinc-500 mb-2 flex items-center gap-1.5"><Wrench size={12} /> BUILDER / SHOP DIRECTORY</div>
+          <Field label="LISTED AS">
+            <div className="flex gap-2">
+              {[{ v: "builder", label: "Individual builder" }, { v: "shop", label: "Shop / business" }].map(({ v, label }) => (
+                <button key={v} onClick={() => setDraft({ ...draft, account_type: draft.account_type === v ? null : v })}
+                  className={`px-3 py-1.5 text-xs mono border rounded-sm ${draft.account_type === v ? "border-blue-500 bg-blue-950/40 text-blue-200" : "border-zinc-700 text-zinc-400"}`}>{label}</button>
+              ))}
+            </div>
+          </Field>
+
+          {draft.account_type === "shop" && (
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <Field label="SHOP NAME">
+                <input value={draft.shop_name || ""} onChange={(e) => setDraft({ ...draft, shop_name: e.target.value })}
+                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+              </Field>
+              <Field label="PHONE">
+                <input value={draft.phone || ""} onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+              </Field>
+              <Field label="WEBSITE">
+                <input value={draft.website || ""} onChange={(e) => setDraft({ ...draft, website: e.target.value })}
+                  placeholder="https://" className="w-full bg-zinc-900 border border-zinc-800 focus:border-blue-500 px-3 py-2 text-sm mono outline-none rounded-sm" />
+              </Field>
+            </div>
+          )}
+
+          {draft.account_type && (
+            <>
+              <div className="mt-3">
+                <Field label="SPECIALTIES">
+                  <div className="flex flex-wrap gap-2">{SPECIALTIES.map((v) => (
+                    <button key={v} onClick={() => setDraft({ ...draft, specialties: toggle(draft.specialties || [], v) })}
+                      className={`px-3 py-1.5 text-xs mono border rounded-sm ${(draft.specialties || []).includes(v) ? "border-blue-500 bg-blue-950/40 text-blue-200" : "border-zinc-700 text-zinc-400"}`}>{v}</button>
+                  ))}</div>
+                </Field>
+              </div>
+              <div className="mt-3">
+                <button onClick={() => setDraft({ ...draft, open_to_builds: !draft.open_to_builds })}
+                  className={`px-3 py-1.5 text-xs mono border rounded-sm ${draft.open_to_builds ? "border-green-500 bg-green-950/40 text-green-200" : "border-zinc-700 text-zinc-400"}`}>
+                  {draft.open_to_builds ? "✓ Open to taking on builds" : "Open to taking on builds?"}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -174,12 +226,17 @@ function BuilderCard({ p, onOpen }) {
       <div className="flex items-start gap-3">
         <img src={p.avatar_url || "https://placehold.co/48x48/27272a/71717a?text=?"} alt="" className="h-12 w-12 rounded-sm border border-zinc-800" />
         <div className="flex-1 min-w-0">
-          <div className="font-bold text-sm truncate">{p.display_name}</div>
-          {p.city && <div className="text-[10px] text-zinc-500 mono flex items-center gap-1"><MapPin size={10} />{p.city}</div>}
+          <div className="font-bold text-sm truncate flex items-center gap-1.5">
+            {p.account_type === "shop" ? (p.shop_name || p.display_name) : p.display_name}
+            {p.open_to_builds && <span className="text-[9px] mono uppercase px-1.5 py-0.5 border border-green-700 bg-green-950/40 text-green-300 rounded-sm shrink-0">open to builds</span>}
+          </div>
+          {(p.city || p.state) && <div className="text-[10px] text-zinc-500 mono flex items-center gap-1"><MapPin size={10} />{[p.city, p.state].filter(Boolean).join(", ")}</div>}
           {p.bio && <div className="text-xs text-zinc-400 mt-1 line-clamp-2">{p.bio}</div>}
           <div className="flex flex-wrap gap-1 mt-2">
+            {p.account_type === "shop" && <span className="text-[9px] mono uppercase px-1.5 py-0.5 border border-yellow-700 text-yellow-300 rounded-sm">shop</span>}
             {p.skill_level && <span className="text-[9px] mono uppercase px-1.5 py-0.5 border border-zinc-700 text-zinc-300 rounded-sm">{p.skill_level}</span>}
             {(p.vehicles || []).slice(0, 2).map((v) => <span key={v} className="text-[9px] mono px-1.5 py-0.5 border border-blue-900/50 text-blue-300 rounded-sm">{v}</span>)}
+            {(p.specialties || []).slice(0, 2).map((v) => <span key={v} className="text-[9px] mono px-1.5 py-0.5 border border-purple-900/50 text-purple-300 rounded-sm">{v}</span>)}
           </div>
           <div className="text-[10px] text-zinc-500 mono mt-1.5">{p.followers_count} followers</div>
         </div>
@@ -226,12 +283,21 @@ useEffect(() => {
         <div className="flex items-start gap-4 mb-6">
           <img src={p.avatar_url || "https://placehold.co/96x96/27272a/71717a?text=?"} className="h-24 w-24 rounded-sm border border-zinc-800" alt="" />
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-2xl font-bold" style={{ fontFamily: "Chivo" }}>{p.display_name}</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-2xl font-bold" style={{ fontFamily: "Chivo" }}>{p.account_type === "shop" ? (p.shop_name || p.display_name) : p.display_name}</h2>
               {p.role === "admin" && <span className="inline-flex items-center gap-1 text-[10px] mono px-1.5 py-0.5 rounded-sm bg-amber-500/20 border border-amber-500/40 text-amber-300"><Crown size={10} weight="fill" /> ADMIN</span>}
+              {p.account_type === "shop" && <span className="text-[10px] mono uppercase px-1.5 py-0.5 border border-yellow-700 text-yellow-300 rounded-sm">shop</span>}
+              {p.open_to_builds && <span className="text-[10px] mono uppercase px-1.5 py-0.5 border border-green-700 bg-green-950/40 text-green-300 rounded-sm">open to builds</span>}
             </div>
+            {p.account_type === "shop" && p.shop_name && <div className="text-xs text-zinc-500 mono mt-0.5">run by {p.display_name}</div>}
             {(p.city || p.state) && <div className="text-xs text-zinc-500 mono mt-1 flex items-center gap-1"><MapPin size={11} />{[p.city, p.state, p.country].filter(Boolean).join(", ")}</div>}
             {p.bio && <p className="text-sm text-zinc-300 mt-2">{p.bio}</p>}
+            {(p.website || p.phone) && (
+              <div className="flex gap-3 mt-2 text-xs mono text-blue-300">
+                {p.website && <a href={p.website} target="_blank" rel="noreferrer" className="hover:text-blue-200">{p.website}</a>}
+                {p.phone && <span className="text-zinc-400">{p.phone}</span>}
+              </div>
+            )}
             <div className="flex gap-4 mt-3 text-xs mono text-zinc-400">
               <span><strong className="text-zinc-200">{p.followers_count}</strong> followers</span>
               <span><strong className="text-zinc-200">{p.following_count}</strong> following</span>
@@ -249,6 +315,12 @@ useEffect(() => {
           <div className="mb-4">
             <div className="data-label text-zinc-500 mb-1">RIDING STYLES</div>
             <div className="flex flex-wrap gap-1.5">{p.riding_styles.map((s) => <span key={s} className="text-xs mono px-2 py-1 border border-zinc-700 text-zinc-300 rounded-sm">{s}</span>)}</div>
+          </div>
+        )}
+        {p.specialties?.length > 0 && (
+          <div className="mb-4">
+            <div className="data-label text-zinc-500 mb-1">SPECIALTIES</div>
+            <div className="flex flex-wrap gap-1.5">{p.specialties.map((s) => <span key={s} className="text-xs mono px-2 py-1 border border-purple-900/50 text-purple-300 rounded-sm bg-purple-950/20">{s}</span>)}</div>
           </div>
         )}
         <div className="data-label text-zinc-500 mb-2 mt-6">BUILDS · {builds.length}</div>
