@@ -1,8 +1,8 @@
-// Throttle Link logo — badass: a stylized throttle/sprocket fused with a chain link
+// TorqueTutor logo (originally drawn for the "Throttle Link" name): a stylized throttle/sprocket fused with a chain link
 // Inline SVG. Three sizes via the `size` prop. Use `mono` for single-color variant.
 
-export default function ThrottleLinkLogo({ size = 40, mono = false, className = "" }) {
-  const neon = mono ? "currentColor" : "#c5ff00";
+export default function TorqueTutorLogo({ size = 40, mono = false, className = "" }) {
+  const neon = mono ? "currentColor" : "#39ff14";
   const dark = mono ? "currentColor" : "#08090a";
   const yellow = mono ? "currentColor" : "#ffd60a";
   return (
@@ -13,7 +13,7 @@ export default function ThrottleLinkLogo({ size = 40, mono = false, className = 
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
-      aria-label="Throttle Link"
+      aria-label="TorqueTutor"
     >
       {/* outer hex frame — sprocket-inspired */}
       <path

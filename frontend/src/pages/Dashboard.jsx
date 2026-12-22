@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut, Engine as EngineIcon } from "@phosphor-icons/react";
+import { CaretDown, MagnifyingGlass, ArrowsCounterClockwise, Database, ChatCircleDots, Brain, ListChecks, GitFork, SignOut } from "@phosphor-icons/react";
 import SheetViewer from "@/components/SheetViewer";
 import AuditPanel from "@/components/AuditPanel";
 import ChatPanel from "@/components/ChatPanel";
@@ -111,11 +111,8 @@ export default function Dashboard() {
       {/* Sidebar */}
       <aside className="w-72 border-r border-zinc-800 bg-zinc-950 flex flex-col" data-testid="sidebar">
         <div className="px-4 py-4 border-b border-zinc-800 flex items-center gap-3">
-          <div className="h-8 w-8 bg-blue-600 flex items-center justify-center rounded-sm">
-            <EngineIcon size={20} weight="fill" className="text-white" />
-          </div>
           <div className="flex-1 min-w-0">
-            <div className="font-black text-sm tracking-tight" style={{ fontFamily: "Chivo" }}>THROTTLE LINK</div>
+            <img src="/emblem.jpg" alt="TorqueTutor" className="h-12 w-auto rounded-sm mb-1" />
             <div className="data-label truncate text-zinc-500" style={{ fontSize: 9 }}>{sheetTitle || "Build DB"}</div>
           </div>
         </div>

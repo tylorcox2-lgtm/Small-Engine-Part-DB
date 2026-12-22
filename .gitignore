@@ -83,6 +83,8 @@ android-sdk/
 .env
 .env.*
 *.env
+# the template has no secrets and should be shared
+!.env.example
 credentials.json
 *.key
 .credentials

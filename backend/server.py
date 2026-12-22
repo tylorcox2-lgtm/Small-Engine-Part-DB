@@ -3,7 +3,7 @@
 Provides:
 - Google OAuth flow (Sheets scope)
 - Sheets read/write proxy
-- AI audit / chat / build / research endpoints (Claude Sonnet 4.5 via emergentintegrations)
+- AI audit / chat / build / research endpoints (Claude via Anthropic's official library, see llm.py)
 - Approval queue
 - Simple web research scraping
 """
@@ -35,7 +35,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from llm import LlmChat, UserMessage  # replaces Emergent's emergentintegrations
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -51,7 +51,7 @@ GOOGLE_CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 OAUTH_REDIRECT_URI = os.environ["OAUTH_REDIRECT_URI"]
 FRONTEND_URL = os.environ["FRONTEND_URL"]
 SESSION_SECRET = os.environ["SESSION_SECRET"]
-EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
+ANTHROPIC_API_KEY = os.environ["ANTHROPIC_API_KEY"]
 DEFAULT_SHEET_ID = os.environ.get("DEFAULT_SHEET_ID", "")
 CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*").split(",")
 
@@ -63,7 +63,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
 ]
-CLAUDE_MODEL = ("anthropic", "claude-sonnet-4-5-20250929")
+CLAUDE_MODEL = ("anthropic", os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5"))
 
 # ---- Mongo ----
 client = AsyncIOMotorClient(MONGO_URL)
@@ -649,7 +649,7 @@ def _col_letter(idx: int) -> str:
 # ---- AI helpers ----
 def _make_chat(session_id: str, system_message: str) -> LlmChat:
     return LlmChat(
-        api_key=EMERGENT_LLM_KEY,
+        api_key=ANTHROPIC_API_KEY,
         session_id=session_id,
         system_message=system_message,
     ).with_model(*CLAUDE_MODEL)
@@ -726,7 +726,7 @@ async def ai_chat(payload: ChatMessageIn, user: dict = Depends(current_user)):
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(
                 status_code=402,
-                detail="LLM budget exhausted. Top up the Emergent Universal Key.",
+                detail="AI budget exhausted. Add credit or raise the spending limit in the Anthropic Console (console.anthropic.com).",
             )
         raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     reply_text = reply if isinstance(reply, str) else str(reply)
@@ -807,7 +807,7 @@ async def ai_audit(payload: AuditRequest, user: dict = Depends(require_admin)):
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(
                 status_code=402,
-                detail="LLM budget exhausted. Please top up the Emergent Universal Key (Profile → Universal Key → Add Balance).",
+                detail="AI budget exhausted. Add credit or raise the spending limit in the Anthropic Console (console.anthropic.com).",
             )
         raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
@@ -879,7 +879,7 @@ async def ai_build(payload: BuildSpec, user: dict = Depends(current_user)):
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(
                 status_code=402,
-                detail="LLM budget exhausted. Top up the Emergent Universal Key.",
+                detail="AI budget exhausted. Add credit or raise the spending limit in the Anthropic Console (console.anthropic.com).",
             )
         raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
@@ -1240,7 +1240,7 @@ async def ai_research(payload: ResearchRequest, user: dict = Depends(require_adm
         if "Budget has been exceeded" in msg or "budget_exceeded" in msg:
             raise HTTPException(
                 status_code=402,
-                detail="LLM budget exhausted. Top up the Emergent Universal Key.",
+                detail="AI budget exhausted. Add credit or raise the spending limit in the Anthropic Console (console.anthropic.com).",
             )
         raise HTTPException(status_code=502, detail=f"AI provider error: {msg[:300]}")
     raw_text = raw if isinstance(raw, str) else str(raw)
@@ -3416,7 +3416,7 @@ async def delete_user_build(bid: str, user: dict = Depends(current_user)):
     return {"ok": True}
 
 
-# ---- Throttle Link: Social Profiles, Public Builds, Browse, Follow ----
+# ---- TorqueTutor: Social Profiles, Public Builds, Browse, Follow ----
 class ProfileIn(BaseModel):
     display_name: Optional[str] = None
     bio: Optional[str] = None
