@@ -266,6 +266,10 @@ def password_proven(user: dict) -> bool:
     return bool(user.get("email_verified")) and user.get("verified_via") in accepted
 
 
+def is_admin_account(user: dict) -> bool:
+    return bool(ADMIN_EMAIL) and user.get("email", "").lower() == ADMIN_EMAIL and user.get("auth_provider") == "google"
+
+
 async def current_user(request: Request) -> dict:
     session = read_session(request.cookies.get(SESSION_COOKIE))
     if not session:
@@ -278,10 +282,9 @@ async def current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Session ended")
     if session.get("via") != "google" and user.get("password_hash") and not password_proven(user):
         raise HTTPException(status_code=401, detail="Email not verified")
-    # Normalize role
-    if not user.get("role"):
-        user["role"] = "admin" if (user.get("email", "").lower() == ADMIN_EMAIL) else "viewer"
-        await db.users.update_one({"user_id": uid}, {"$set": {"role": user["role"]}})
+    # Worked out on every request, never read from the database, so changing ADMIN_EMAIL takes
+    # effect at once and a password sign-in is never admin.
+    user["role"] = "admin" if session.get("via") == "google" and is_admin_account(user) else "viewer"
     return user
 
 
@@ -295,7 +298,7 @@ async def data_owner_id(user: dict) -> str:
     """For read endpoints, viewers see the admin's connected data."""
     if user.get("role") == "admin":
         return user["user_id"]
-    admin = await db.users.find_one({"email": ADMIN_EMAIL}, {"_id": 0, "user_id": 1})
+    admin = await db.users.find_one({"email": ADMIN_EMAIL, "auth_provider": "google"}, {"_id": 0, "user_id": 1})
     if admin:
         return admin["user_id"]
     return user["user_id"]
@@ -419,7 +422,6 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
     # Older Google accounts may be stored with capital letters.
     existing = await db.users.find_one({"email": {"$in": [email, info["email"]]}})
     user_id = existing["user_id"] if existing else str(uuid.uuid4())
-    role = "admin" if email == ADMIN_EMAIL else (existing or {}).get("role") or "viewer"
     token_doc = {
         "access_token": creds.token,
         "refresh_token": creds.refresh_token or (existing or {}).get("token", {}).get("refresh_token"),
@@ -435,7 +437,6 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
         "name": info.get("name"),
         "picture": info.get("picture"),
         "token": token_doc,
-        "role": role,
         "auth_provider": "google",
         "email_verified": True,
         "updated_at": iso(now_utc()),
@@ -1906,6 +1907,12 @@ async def _start_scheduler():
         logger.info("Curator scheduler started")
 
 
+@app.on_event("startup")
+async def _warn_if_no_admin_possible():
+    if not (ADMIN_EMAIL and GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET):
+        logger.warning("Nobody can be admin: set ADMIN_EMAIL, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+
+
 @app.get("/api/agent/status", response_model=AgentStatus)
 async def agent_status(user: dict = Depends(current_user)):
     s = await db.curator_settings.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
@@ -3189,17 +3196,15 @@ async def auth_register(payload: RegisterIn):
         raise HTTPException(status_code=400, detail="Password must be at least 8 chars")
     if not mailer.can_send:
         raise HTTPException(status_code=503, detail="Email sign-up isn't available right now. Try Google sign-in.")
-    existing = await db.users.find_one({"email": email})
-    if existing:
+    # The admin address can only be used through Google sign-in.
+    if email == ADMIN_EMAIL or await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
-    role = "admin" if email == ADMIN_EMAIL else "viewer"
     link, verification = _new_verification()
     await db.users.insert_one({
         "user_id": user_id,
         "email": email,
         "name": payload.name or email.split("@")[0],
-        "role": role,
         "auth_provider": "password",
         "password_hash": hash_password(payload.password),
         "email_verified": False,
@@ -3246,7 +3251,7 @@ async def auth_password_login(payload: LoginIn):
     # Success
     await db.login_attempts.delete_one({"key": key})
     session_value = make_session_cookie(user, via="password")
-    response = JSONResponse({"ok": True, "user_id": user["user_id"], "email": email, "role": user.get("role", "viewer")})
+    response = JSONResponse({"ok": True, "user_id": user["user_id"], "email": email, "role": "viewer"})
     response.set_cookie(
         SESSION_COOKIE,
         session_value,
@@ -3557,7 +3562,7 @@ async def profile_public(uid: str, user: dict = Depends(current_user)):
         "skill_level": p.get("skill_level"),
         "riding_styles": p.get("riding_styles", []),
         "social_links": p.get("social_links", {}),
-        "role": u.get("role"),
+        "role": "admin" if is_admin_account(u) else "viewer",
         "followers_count": followers,
         "following_count": following,
         "is_following": is_following,

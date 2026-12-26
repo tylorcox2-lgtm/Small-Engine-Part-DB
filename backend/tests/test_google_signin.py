@@ -153,3 +153,60 @@ def test_capital_letters_do_not_make_a_second_account(site, google):
     google.sign_in(site.browser(), "Rider@Example.test")
     assert site.run(site.db.users.count_documents({})) == 1
     assert site.user(RIDER)["user_id"] == "u1"
+
+
+# ---- Admin access ----
+ADMIN_ONLY = "/api/suggestions"
+
+
+def test_admin_through_google(site, google):
+    b = site.browser()
+    google.sign_in(b)
+    assert b.get(ADMIN_ONLY).status_code == 200
+
+
+def test_other_google_accounts_are_viewers(site, google):
+    b = site.browser()
+    google.sign_in(b, RIDER)
+    assert b.get("/api/auth/me").json()["role"] == "viewer"
+    assert b.get(ADMIN_ONLY).status_code == 403
+
+
+def test_admin_address_cannot_sign_up_with_a_password(site):
+    r = site.browser().post("/api/auth/register", {"email": " Owner@Example.test ", "password": "stranger-pass"})
+    assert r.status_code == 400 and site.user(ADMIN) is None and site.mail.sent == []
+
+
+def test_password_sign_in_is_never_admin(site):
+    squat(site, email_verified=True, verified_via="email", auth_provider="google")
+    b = site.browser()
+    r = b.post("/api/auth/login", {"email": ADMIN, "password": "stranger-pass"})
+    assert r.status_code == 200 and r.json()["role"] == "viewer"
+    assert b.get("/api/auth/me").json()["role"] == "viewer"
+    assert b.get(ADMIN_ONLY).status_code == 403
+
+
+def test_changing_admin_email_removes_the_old_admin(site, google, monkeypatch):
+    b = site.browser()
+    google.sign_in(b)
+    monkeypatch.setattr(site.server, "ADMIN_EMAIL", "new-owner@example.test")
+    assert b.get(ADMIN_ONLY).status_code == 403
+
+
+def test_saved_admin_role_is_ignored(site, google):
+    b = site.browser()
+    google.sign_in(b, RIDER)
+    site.run(site.db.users.update_one({"email": RIDER}, {"$set": {"role": "admin"}}))
+    assert b.get(ADMIN_ONLY).status_code == 403
+
+
+def test_no_admin_when_admin_email_is_blank(site, google, monkeypatch):
+    monkeypatch.setattr(site.server, "ADMIN_EMAIL", "")
+    b = site.browser()
+    google.sign_in(b)
+    assert b.get(ADMIN_ONLY).status_code == 403
+
+
+def test_viewers_do_not_read_data_from_a_squatted_admin_account(site):
+    squat(site)
+    assert site.run(site.server.data_owner_id({"user_id": "me", "role": "viewer"})) == "me"
