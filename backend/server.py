@@ -2800,8 +2800,10 @@ async def upload_image(file: UploadFile = File(...), user: dict = Depends(requir
 
 @app.get("/api/uploads/files/{user_dir}/{file_id}")
 async def serve_upload(user_dir: str, file_id: str):
-    path = UPLOAD_DIR / user_dir / file_id
-    if not path.exists():
+    # The address comes from the visitor, so never serve anything outside the uploads folder
+    # (".." in it would otherwise reach the server's own files, including .env).
+    path = (UPLOAD_DIR / user_dir / file_id).resolve()
+    if not path.is_relative_to(UPLOAD_DIR.resolve()) or not path.is_file():
         raise HTTPException(status_code=404, detail="Not found")
     return FileResponse(path)
 
