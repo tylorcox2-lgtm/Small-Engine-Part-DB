@@ -22,7 +22,7 @@ for testing, a home server (the Toshiba laptop) or a small rented server.
 1. Install Docker (Docker Desktop on a Mac; Docker Engine on Ubuntu Server).
 2. Copy the two templates and fill them in:
    - `.env.example` → `.env` (public address, server mode, tunnel token)
-   - `backend/.env.example` → `backend/.env` (Anthropic key, Google OAuth client, session secret)
+   - `backend/.env.example` → `backend/.env` (Anthropic key, Google OAuth client, Resend key, admin email, session secret)
 3. Start everything: `docker compose up -d --build`
    (home server with Cloudflare Tunnel: `docker compose --profile tunnel up -d --build`)
 4. Open the site and check `https://<your address>/api/health`.
@@ -36,6 +36,28 @@ Make a new OAuth client ("Web application") for the website in Google Cloud, wit
 - Authorized JavaScript origin: `https://torquetutor.org`
 - Authorized redirect URI: `https://torquetutor.org/api/oauth/sheets/callback` (plus the `http://localhost` versions for testing)
 
+In the same Google Cloud project, also:
+- Turn on the **Google Sheets API**.
+- On the consent screen, add the scopes `spreadsheets`, `userinfo.email`, `userinfo.profile` and `openid`.
+- While the app is in "Testing", add the admin's Google address (and any other tester) under **Test users**.
+
+### Admin access: do this before relying on the site
+Admin works **only** through Google sign-in with the address in `ADMIN_EMAIL`. A password never gives admin.
+1. Set `ADMIN_EMAIL` to the exact address of the Google account you will use.
+2. Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `OAUTH_REDIRECT_URI` (it must match Google Cloud exactly).
+3. Restart, choose "Continue with Google", allow the Sheets permission, and check that the ADMIN badge shows.
+
+If you get locked out, nothing is lost: fix those settings on the server and restart. `docker compose logs backend`
+says "Nobody can be admin" when one is missing.
+
+### Sign-up emails (Resend)
+Verify your domain at resend.com, create an API key that can only send, and set `RESEND_API_KEY` and `EMAIL_FROM`
+in `backend/.env`. Until both are set, password sign-up is refused; Google sign-in still works.
+
+To test sign-up on your own computer without Resend:
+`LOCAL_EMAIL_MODE=true docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`,
+then read the email with `docker compose logs backend`. The server refuses to start in this mode on a real address.
+
 ### Home server with Cloudflare Tunnel
 1. In Cloudflare, add `torquetutor.org`, then Zero Trust → Networks → Tunnels → create a tunnel.
 2. Public hostname `torquetutor.org` → service `http://web:80`.
@@ -48,7 +70,6 @@ Make a new OAuth client ("Web application") for the website in Google Cloud, wit
 - Back up the database: `docker compose exec mongo mongodump --archive > backup-$(date +%F).archive`
 
 ## Known limits (same as on Emergent)
-- **Sign-up verification emails are not actually sent:** the link is only written to the back end's log
-  (`docker compose logs backend | grep VERIFY`). Real email sending is a later improvement.
+- There is no password reset yet.
 - Uploaded files live in the `uploads` volume: include it in backups.
 - The AI features cost money per use: set a monthly limit on the website's Anthropic key.

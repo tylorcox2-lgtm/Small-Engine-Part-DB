@@ -19,26 +19,35 @@ export default function Landing() {
   const [name, setName] = useState("");
   const [err, setErr] = useState(null);
   const [success, setSuccess] = useState(null);
+  const [needsVerify, setNeedsVerify] = useState(false);
 
   const params = new URLSearchParams(window.location.search);
   const oauthError = params.get("error");
-  const verified = params.get("verified");
-  const verifyError = params.get("verify_error");
 
   const submit = async (e) => {
     e.preventDefault();
-    setLoading(true); setErr(null); setSuccess(null);
+    setLoading(true); setErr(null); setSuccess(null); setNeedsVerify(false);
     try {
       if (mode === "register") {
         const r = await api.register({ email, password, name });
-        setSuccess(`Account created for ${r.email}. Verification link will appear in admin inbox.`);
+        setSuccess(`Account created for ${r.email}. Check your email for the verification link.`);
         setMode("login");
       } else {
         await api.passwordLogin({ email, password });
         await refresh();
         window.location.href = "/dashboard";
       }
-    } catch (e) { setErr(formatError(e?.response?.data?.detail)); }
+    } catch (e) {
+      setErr(formatError(e?.response?.data?.detail));
+      setNeedsVerify(mode === "login" && e?.response?.status === 403);
+    }
+    finally { setLoading(false); }
+  };
+
+  const resend = async () => {
+    setLoading(true); setErr(null); setNeedsVerify(false);
+    try { setSuccess((await api.resendVerification({ email })).message); }
+    catch (e) { setErr(formatError(e?.response?.data?.detail)); }
     finally { setLoading(false); }
   };
 
@@ -119,8 +128,6 @@ export default function Landing() {
                 </button>
               </div>
 
-              {verified && <div className="mb-3 border-l-4 px-3 py-2 text-sm mono" style={{ borderColor: "#39ff14", background: "rgba(57, 255, 20,0.10)", color: "#39ff14" }}>✓ Email verified — sign in below</div>}
-              {verifyError && <div className="mb-3 border-l-4 border-orange-500 bg-orange-950/30 text-orange-200 px-3 py-2 rounded-sm text-sm">Verification: {verifyError.replace(/_/g, " ")}</div>}
               {oauthError && <div className="mb-3 border-l-4 border-red-500 bg-red-950/30 text-red-300 px-3 py-2 rounded-sm text-sm">Sign-in: {oauthError.replace(/_/g, " ")}</div>}
 
               <button data-testid="signin-google-btn" onClick={googleSignIn} disabled={loading}
@@ -148,6 +155,7 @@ export default function Landing() {
                   <input data-testid="auth-password-input" type="password" required minLength={8} placeholder={mode === "register" ? "password (min 8)" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} className="bg-transparent py-2.5 text-sm mono outline-none w-full text-white placeholder:text-zinc-600" />
                 </InputRow>
                 {err && <div className="border-l-4 border-red-500 bg-red-950/30 text-red-300 px-3 py-2 text-xs mono">{err}</div>}
+                {needsVerify && <button type="button" data-testid="resend-verification-btn" onClick={resend} disabled={loading} className="text-xs mono underline" style={{ color: "#39ff14" }}>Send a new verification link</button>}
                 {success && <div className="border-l-4 px-3 py-2 text-xs" style={{ borderColor: "#39ff14", background: "rgba(57, 255, 20,0.10)", color: "#39ff14" }}>{success}</div>}
                 <button data-testid="auth-submit-btn" type="submit" disabled={loading || !email || password.length < 8}
                   className="btn-neon w-full inline-flex items-center justify-center gap-2 px-4 py-3 disabled:opacity-50 disabled:cursor-not-allowed text-sm">

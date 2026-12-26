@@ -10,6 +10,7 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -24,7 +25,7 @@ from urllib.parse import quote_plus
 import httpx
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
@@ -36,6 +37,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 
 from llm import LlmChat, UserMessage  # replaces Emergent's emergentintegrations
+from mailer import EmailError, Mailer
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -56,6 +58,8 @@ DEFAULT_SHEET_ID = os.environ.get("DEFAULT_SHEET_ID", "")
 CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*").split(",")
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+
+mailer = Mailer.from_env(os.environ)  # stops the server if local email mode is on for a real site
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -234,33 +238,53 @@ class ApprovalOut(ApprovalCreate):
 
 
 # ---- Session helpers ----
-def make_session_cookie(user_id: str) -> str:
-    return signer.dumps({"uid": user_id})
+def make_session_cookie(user: dict, via: str) -> str:
+    """`via` is how they signed in ("google" or "password"). `sv` must match the account's
+    session_version, so raising that number ends every session the account has."""
+    return signer.dumps({"uid": user["user_id"], "sv": user.get("session_version", 0), "via": via})
 
 
-def read_session(value: Optional[str]) -> Optional[str]:
+def read_session(value: Optional[str]) -> Optional[dict]:
     if not value:
         return None
     try:
         data = signer.loads(value, max_age=SESSION_MAX_AGE)
-        return data.get("uid")
+        return data if data.get("uid") else None
     except BadSignature:
         return None
     except Exception:
         return None
 
 
+def password_proven(user: dict) -> bool:
+    """True once the account's password was confirmed from a link sent to its inbox.
+
+    Accounts verified before links were emailed lack `verified_via`: their check proved nothing,
+    so they have to verify again.
+    """
+    accepted = {"email", "local"} if mailer.local_mode else {"email"}
+    return bool(user.get("email_verified")) and user.get("verified_via") in accepted
+
+
+def is_admin_account(user: dict) -> bool:
+    return bool(ADMIN_EMAIL) and user.get("email", "").lower() == ADMIN_EMAIL and user.get("auth_provider") == "google"
+
+
 async def current_user(request: Request) -> dict:
-    uid = read_session(request.cookies.get(SESSION_COOKIE))
-    if not uid:
+    session = read_session(request.cookies.get(SESSION_COOKIE))
+    if not session:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    uid = session["uid"]
     user = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
-    # Normalize role
-    if not user.get("role"):
-        user["role"] = "admin" if (user.get("email", "").lower() == ADMIN_EMAIL) else "viewer"
-        await db.users.update_one({"user_id": uid}, {"$set": {"role": user["role"]}})
+    if session.get("sv", 0) != user.get("session_version", 0):
+        raise HTTPException(status_code=401, detail="Session ended")
+    if session.get("via") != "google" and user.get("password_hash") and not password_proven(user):
+        raise HTTPException(status_code=401, detail="Email not verified")
+    # Worked out on every request, never read from the database, so changing ADMIN_EMAIL takes
+    # effect at once and a password sign-in is never admin.
+    user["role"] = "admin" if session.get("via") == "google" and is_admin_account(user) else "viewer"
     return user
 
 
@@ -274,7 +298,7 @@ async def data_owner_id(user: dict) -> str:
     """For read endpoints, viewers see the admin's connected data."""
     if user.get("role") == "admin":
         return user["user_id"]
-    admin = await db.users.find_one({"email": ADMIN_EMAIL}, {"_id": 0, "user_id": 1})
+    admin = await db.users.find_one({"email": ADMIN_EMAIL, "auth_provider": "google"}, {"_id": 0, "user_id": 1})
     if admin:
         return admin["user_id"]
     return user["user_id"]
@@ -390,12 +414,14 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
             return RedirectResponse(f"{FRONTEND_URL}/?error=userinfo_failed")
         info = resp.json()
 
-    email = info.get("email") or "unknown"
+    email = (info.get("email") or "").strip().lower()
+    if not email or info.get("verified_email") is not True:
+        return RedirectResponse(f"{FRONTEND_URL}/?error=google_email_not_verified")
     expires_at = creds.expiry.replace(tzinfo=timezone.utc) if creds.expiry else now_utc() + timedelta(minutes=50)
 
-    existing = await db.users.find_one({"email": email})
+    # Older Google accounts may be stored with capital letters.
+    existing = await db.users.find_one({"email": {"$in": [email, info["email"]]}})
     user_id = existing["user_id"] if existing else str(uuid.uuid4())
-    role = "admin" if email.lower() == ADMIN_EMAIL else (existing or {}).get("role") or "viewer"
     token_doc = {
         "access_token": creds.token,
         "refresh_token": creds.refresh_token or (existing or {}).get("token", {}).get("refresh_token"),
@@ -411,18 +437,27 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
         "name": info.get("name"),
         "picture": info.get("picture"),
         "token": token_doc,
-        "role": role,
         "auth_provider": "google",
         "email_verified": True,
         "updated_at": iso(now_utc()),
     }
+    changes = {"$set": update, "$setOnInsert": {"created_at": iso(now_utc())}}
+    if existing and existing.get("password_hash") and not password_proven(existing):
+        # Anyone could have set this password without owning the inbox. Google just proved who does,
+        # so drop the password and any pending link, and end every session the account had.
+        changes["$unset"] = {
+            "password_hash": "", "verified_via": "", "verification_token": "",
+            "verification_token_hash": "", "verification_expires": "", "verification_sent_at": "",
+        }
+        changes["$inc"] = {"session_version": 1}
     await db.users.update_one(
-        {"email": email},
-        {"$set": update, "$setOnInsert": {"created_at": iso(now_utc())}},
+        {"user_id": user_id},
+        changes,
         upsert=True,
     )
 
-    session_value = make_session_cookie(user_id)
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    session_value = make_session_cookie(user, via="google")
     response = RedirectResponse(f"{FRONTEND_URL}/dashboard")
     response.set_cookie(
         SESSION_COOKIE,
@@ -1872,6 +1907,12 @@ async def _start_scheduler():
         logger.info("Curator scheduler started")
 
 
+@app.on_event("startup")
+async def _warn_if_no_admin_possible():
+    if not (ADMIN_EMAIL and GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET):
+        logger.warning("Nobody can be admin: set ADMIN_EMAIL, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+
+
 @app.get("/api/agent/status", response_model=AgentStatus)
 async def agent_status(user: dict = Depends(current_user)):
     s = await db.curator_settings.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
@@ -3116,7 +3157,34 @@ class LoginIn(BaseModel):
     password: str
 
 
+class EmailIn(BaseModel):
+    email: str
+
+
+class VerifyIn(BaseModel):
+    token: str
+    password: str
+
+
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+VERIFY_LINK_LIFETIME = timedelta(hours=48)
+RESEND_COOLDOWN = timedelta(seconds=60)
+RESEND_DAILY_LIMIT = 5
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _new_verification() -> tuple[str, dict]:
+    """A link for the email, and the fields to store. Only the token's hash is ever saved."""
+    token = secrets.token_urlsafe(32)
+    # After "#" so browsers never send the token to web servers, where it would land in their logs.
+    link = f"{FRONTEND_URL}/verify#token={token}"
+    return link, {
+        "verification_token_hash": _hash_token(token),
+        "verification_expires": iso(now_utc() + VERIFY_LINK_LIFETIME),
+    }
 
 
 @app.post("/api/auth/register")
@@ -3126,37 +3194,35 @@ async def auth_register(payload: RegisterIn):
         raise HTTPException(status_code=400, detail="Invalid email")
     if len(payload.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 chars")
-    existing = await db.users.find_one({"email": email})
-    if existing:
+    if not mailer.can_send:
+        raise HTTPException(status_code=503, detail="Email sign-up isn't available right now. Try Google sign-in.")
+    # The admin address can only be used through Google sign-in.
+    if email == ADMIN_EMAIL or await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
-    role = "admin" if email == ADMIN_EMAIL else "viewer"
-    verification_token = secrets.token_urlsafe(32)
-    doc = {
+    link, verification = _new_verification()
+    await db.users.insert_one({
         "user_id": user_id,
         "email": email,
         "name": payload.name or email.split("@")[0],
-        "role": role,
         "auth_provider": "password",
         "password_hash": hash_password(payload.password),
         "email_verified": False,
-        "verification_token": verification_token,
-        "verification_expires": iso(now_utc() + timedelta(days=2)),
+        **verification,
+        "verification_sent_at": [iso(now_utc())],
         "created_at": iso(now_utc()),
-    }
-    await db.users.insert_one(doc)
-    verify_link = f"{FRONTEND_URL}/verify?token={verification_token}"
-    logger.info("VERIFY LINK for %s: %s", email, verify_link)
-    # Stash for admin inbox
-    await db.pending_verifications.insert_one(
-        {"email": email, "link": verify_link, "created_at": iso(now_utc()), "consumed": False}
-    )
+    })
+    try:
+        await mailer.send_verification(email, link)
+    except EmailError as exc:
+        logger.error("Sign-up email failed: %s", exc)
+        await db.users.delete_one({"user_id": user_id})  # so they can simply try again
+        raise HTTPException(status_code=502, detail="We couldn't send the verification email. Please try again.")
     return {
         "ok": True,
         "email": email,
         "needs_verification": True,
-        "verify_link_dev": verify_link,  # remove when email-send is wired
-        "message": "Account created. Check the verification link (currently shown to admin in their inbox).",
+        "message": "Account created. Check your email for the verification link.",
     }
 
 
@@ -3180,12 +3246,12 @@ async def auth_password_login(payload: LoginIn):
             upsert=True,
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not user.get("email_verified", False):
+    if not password_proven(user):
         raise HTTPException(status_code=403, detail="Please verify your email first. Check your inbox.")
     # Success
     await db.login_attempts.delete_one({"key": key})
-    session_value = make_session_cookie(user["user_id"])
-    response = JSONResponse({"ok": True, "user_id": user["user_id"], "email": email, "role": user.get("role", "viewer")})
+    session_value = make_session_cookie(user, via="password")
+    response = JSONResponse({"ok": True, "user_id": user["user_id"], "email": email, "role": "viewer"})
     response.set_cookie(
         SESSION_COOKIE,
         session_value,
@@ -3198,52 +3264,62 @@ async def auth_password_login(payload: LoginIn):
     return response
 
 
-@app.get("/api/auth/verify")
-async def auth_verify_email(token: str = Query(...)):
-    user = await db.users.find_one({"verification_token": token})
+@app.post("/api/auth/verify")
+async def auth_verify_email(payload: VerifyIn):
+    """Needs the emailed token AND the sign-up password. The password stops an inbox owner from
+    activating an account that a stranger created with their address."""
+    token_hash = _hash_token(payload.token)
+    user = await db.users.find_one({"verification_token_hash": token_hash})
     if not user:
-        return RedirectResponse(f"{FRONTEND_URL}/?verify_error=invalid_or_used")
-    try:
-        exp = parse_iso(user.get("verification_expires", iso(now_utc())))
-        if now_utc() > exp:
-            return RedirectResponse(f"{FRONTEND_URL}/?verify_error=expired")
-    except Exception:
-        pass
-    await db.users.update_one(
-        {"user_id": user["user_id"]},
+        raise HTTPException(status_code=400, detail="This link is invalid or was already used.")
+    if now_utc() > parse_iso(user["verification_expires"]):
+        raise HTTPException(status_code=400, detail="This link has expired. Request a new one.")
+    if not verify_password(payload.password, user.get("password_hash") or ""):
+        raise HTTPException(status_code=400, detail="That isn't the password used to sign up.")
+    # Matching on the hash again makes the link single-use even if two requests arrive together.
+    result = await db.users.update_one(
+        {"user_id": user["user_id"], "verification_token_hash": token_hash},
         {
-            "$set": {"email_verified": True},
-            "$unset": {"verification_token": "", "verification_expires": ""},
+            "$set": {"email_verified": True, "verified_via": "local" if mailer.local_mode else "email"},
+            "$unset": {"verification_token_hash": "", "verification_expires": "", "verification_token": ""},
         },
     )
-    await db.pending_verifications.update_one(
-        {"email": user["email"]}, {"$set": {"consumed": True}}
+    if not result.modified_count:
+        raise HTTPException(status_code=400, detail="This link is invalid or was already used.")
+    return {"ok": True}
+
+
+async def _resend_verification(email: str) -> None:
+    user = await db.users.find_one({"email": email})
+    if not user or not user.get("password_hash") or password_proven(user):
+        return
+    previous = user.get("verification_sent_at")
+    now = now_utc()
+    recent = [t for t in previous or [] if now - parse_iso(t) < timedelta(days=1)]
+    if len(recent) >= RESEND_DAILY_LIMIT or (recent and now - parse_iso(recent[-1]) < RESEND_COOLDOWN):
+        return
+    link, verification = _new_verification()
+    # Only goes through if nobody else sent one since we looked, so parallel requests can't beat the limit.
+    claimed = await db.users.update_one(
+        {"user_id": user["user_id"], "verification_sent_at": previous},
+        {
+            "$set": {**verification, "verification_sent_at": recent + [iso(now)]},
+            "$unset": {"verification_token": ""},
+        },
     )
-    return RedirectResponse(f"{FRONTEND_URL}/?verified=1")
+    if not claimed.modified_count:
+        return
+    try:
+        await mailer.send_verification(email, link)
+    except EmailError as exc:
+        logger.error("Verification email resend failed: %s", exc)
 
 
 @app.post("/api/auth/resend_verification")
-async def auth_resend_verification(payload: LoginIn):
-    email = payload.email.strip().lower()
-    user = await db.users.find_one({"email": email})
-    if not user or user.get("email_verified", False):
-        return {"ok": True}
-    token = secrets.token_urlsafe(32)
-    await db.users.update_one(
-        {"user_id": user["user_id"]},
-        {
-            "$set": {
-                "verification_token": token,
-                "verification_expires": iso(now_utc() + timedelta(days=2)),
-            }
-        },
-    )
-    link = f"{FRONTEND_URL}/verify?token={token}"
-    logger.info("VERIFY LINK RESEND for %s: %s", email, link)
-    await db.pending_verifications.insert_one(
-        {"email": email, "link": link, "created_at": iso(now_utc()), "consumed": False}
-    )
-    return {"ok": True, "verify_link_dev": link}
+async def auth_resend_verification(payload: EmailIn, background: BackgroundTasks):
+    # The work happens after the reply, so neither the answer nor its timing shows who has an account.
+    background.add_task(_resend_verification, payload.email.strip().lower())
+    return {"ok": True, "message": "If that account still needs verifying, a new link is on its way."}
 
 
 # ---- Suggestions / Ratings / Corrections / User Builds ----
@@ -3462,7 +3538,7 @@ async def profile_update(payload: ProfileIn, user: dict = Depends(current_user))
 @app.get("/api/profile/{uid}")
 async def profile_public(uid: str, user: dict = Depends(current_user)):
     p = await db.profiles.find_one({"user_id": uid}, {"_id": 0}) or {}
-    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0, "token": 0, "verification_token": 0})
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0, "token": 0, "verification_token": 0, "verification_token_hash": 0})
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     followers = await db.follows.count_documents({"following_id": uid})
@@ -3486,7 +3562,7 @@ async def profile_public(uid: str, user: dict = Depends(current_user)):
         "skill_level": p.get("skill_level"),
         "riding_styles": p.get("riding_styles", []),
         "social_links": p.get("social_links", {}),
-        "role": u.get("role"),
+        "role": "admin" if is_admin_account(u) else "viewer",
         "followers_count": followers,
         "following_count": following,
         "is_following": is_following,

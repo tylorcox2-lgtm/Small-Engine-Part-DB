@@ -17,6 +17,7 @@ export const api = {
 
   register: (payload) => client.post("/auth/register", payload).then((r) => r.data),
   passwordLogin: (payload) => client.post("/auth/login", payload).then((r) => r.data),
+  verifyEmail: (payload) => client.post("/auth/verify", payload).then((r) => r.data),
   resendVerification: (payload) => client.post("/auth/resend_verification", payload).then((r) => r.data),
 
   submitSuggestion: (payload) => client.post("/suggestions", payload).then((r) => r.data),

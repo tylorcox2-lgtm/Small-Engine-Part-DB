@@ -5,6 +5,11 @@
 services:
   backend:
     environment:
+      APP_ENV: development
+      # Test sign-up without Resend: put LOCAL_EMAIL_MODE=true in front of the command above, then
+      # find the email in: docker compose logs backend
+      # Off by default. The server refuses to start with it on unless everything is localhost.
+      LOCAL_EMAIL_MODE: ${LOCAL_EMAIL_MODE:-false}
       DB_NAME: torquetutor_local
       FRONTEND_URL: http://localhost
       OAUTH_REDIRECT_URI: http://localhost/api/oauth/sheets/callback
