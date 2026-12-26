@@ -238,16 +238,18 @@ class ApprovalOut(ApprovalCreate):
 
 
 # ---- Session helpers ----
-def make_session_cookie(user_id: str) -> str:
-    return signer.dumps({"uid": user_id})
+def make_session_cookie(user: dict, via: str) -> str:
+    """`via` is how they signed in ("google" or "password"). `sv` must match the account's
+    session_version, so raising that number ends every session the account has."""
+    return signer.dumps({"uid": user["user_id"], "sv": user.get("session_version", 0), "via": via})
 
 
-def read_session(value: Optional[str]) -> Optional[str]:
+def read_session(value: Optional[str]) -> Optional[dict]:
     if not value:
         return None
     try:
         data = signer.loads(value, max_age=SESSION_MAX_AGE)
-        return data.get("uid")
+        return data if data.get("uid") else None
     except BadSignature:
         return None
     except Exception:
@@ -265,13 +267,16 @@ def password_proven(user: dict) -> bool:
 
 
 async def current_user(request: Request) -> dict:
-    uid = read_session(request.cookies.get(SESSION_COOKIE))
-    if not uid:
+    session = read_session(request.cookies.get(SESSION_COOKIE))
+    if not session:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    uid = session["uid"]
     user = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
-    if user.get("auth_provider") == "password" and not password_proven(user):
+    if session.get("sv", 0) != user.get("session_version", 0):
+        raise HTTPException(status_code=401, detail="Session ended")
+    if session.get("via") != "google" and user.get("password_hash") and not password_proven(user):
         raise HTTPException(status_code=401, detail="Email not verified")
     # Normalize role
     if not user.get("role"):
@@ -406,12 +411,15 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
             return RedirectResponse(f"{FRONTEND_URL}/?error=userinfo_failed")
         info = resp.json()
 
-    email = info.get("email") or "unknown"
+    email = (info.get("email") or "").strip().lower()
+    if not email or info.get("verified_email") is not True:
+        return RedirectResponse(f"{FRONTEND_URL}/?error=google_email_not_verified")
     expires_at = creds.expiry.replace(tzinfo=timezone.utc) if creds.expiry else now_utc() + timedelta(minutes=50)
 
-    existing = await db.users.find_one({"email": email})
+    # Older Google accounts may be stored with capital letters.
+    existing = await db.users.find_one({"email": {"$in": [email, info["email"]]}})
     user_id = existing["user_id"] if existing else str(uuid.uuid4())
-    role = "admin" if email.lower() == ADMIN_EMAIL else (existing or {}).get("role") or "viewer"
+    role = "admin" if email == ADMIN_EMAIL else (existing or {}).get("role") or "viewer"
     token_doc = {
         "access_token": creds.token,
         "refresh_token": creds.refresh_token or (existing or {}).get("token", {}).get("refresh_token"),
@@ -432,13 +440,23 @@ async def oauth_callback(code: str = Query(...), state: str = Query(...)):
         "email_verified": True,
         "updated_at": iso(now_utc()),
     }
+    changes = {"$set": update, "$setOnInsert": {"created_at": iso(now_utc())}}
+    if existing and existing.get("password_hash") and not password_proven(existing):
+        # Anyone could have set this password without owning the inbox. Google just proved who does,
+        # so drop the password and any pending link, and end every session the account had.
+        changes["$unset"] = {
+            "password_hash": "", "verified_via": "", "verification_token": "",
+            "verification_token_hash": "", "verification_expires": "", "verification_sent_at": "",
+        }
+        changes["$inc"] = {"session_version": 1}
     await db.users.update_one(
-        {"email": email},
-        {"$set": update, "$setOnInsert": {"created_at": iso(now_utc())}},
+        {"user_id": user_id},
+        changes,
         upsert=True,
     )
 
-    session_value = make_session_cookie(user_id)
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    session_value = make_session_cookie(user, via="google")
     response = RedirectResponse(f"{FRONTEND_URL}/dashboard")
     response.set_cookie(
         SESSION_COOKIE,
@@ -3227,7 +3245,7 @@ async def auth_password_login(payload: LoginIn):
         raise HTTPException(status_code=403, detail="Please verify your email first. Check your inbox.")
     # Success
     await db.login_attempts.delete_one({"key": key})
-    session_value = make_session_cookie(user["user_id"])
+    session_value = make_session_cookie(user, via="password")
     response = JSONResponse({"ok": True, "user_id": user["user_id"], "email": email, "role": user.get("role", "viewer")})
     response.set_cookie(
         SESSION_COOKIE,

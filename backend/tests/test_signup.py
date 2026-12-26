@@ -130,7 +130,7 @@ def test_accounts_verified_the_old_way_must_verify_again(site):
         "password_hash": s.hash_password(CRED["password"]), "email_verified": True,
     }))
     b = site.browser()
-    b.http.cookies.set(s.SESSION_COOKIE, s.make_session_cookie("old"))
+    b.http.cookies.set(s.SESSION_COOKIE, s.signer.dumps({"uid": "old"}))
     assert b.get("/api/auth/me").status_code == 401  # an old session ends too
     assert login(site).status_code == 403
     b.post("/api/auth/resend_verification", {"email": EMAIL})
