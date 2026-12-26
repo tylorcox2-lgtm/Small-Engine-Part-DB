@@ -6,7 +6,8 @@
 - **Admin (single user):** `tylorcox2@gmail.com` — hardcoded in `ADMIN_EMAIL` env var
 - **Viewer (everyone else):** read-only access to admin's connected sheet + cached data
 - **Auth methods:** Google OAuth (Sheets scope) + Email/Password (bcrypt + signed session cookie)
-- **Email verification** via `/api/auth/verify?token=…` — link logged for now; Resend integration pending API key
+- **Email verification:** link sent by Resend to `/verify`, confirmed with the sign-up password. Never returned or logged
+- **Admin sign-in:** Google only; rechecked against `ADMIN_EMAIL` on every request
 - **Brute force protection:** 5 fails → 15 min lockout per email
 
 ## Capabilities by role
@@ -26,8 +27,8 @@
 | Admin Inbox (suggestions/ratings/corrections) | ✅ | ❌ |
 
 ## Implemented in this iteration
-- `role` field on users; auto-assigned `admin` for ADMIN_EMAIL, else `viewer`
-- Google OAuth callback stamps role + provider
+- Role worked out per request: `admin` for ADMIN_EMAIL through Google, else `viewer`
+- Google OAuth callback stamps provider
 - Email/Password endpoints: `/api/auth/register`, `/api/auth/login`, `/api/auth/verify`, `/api/auth/resend_verification`
 - `require_admin` dependency applied to ALL 23 mutating endpoints (sheet writes, audits, curator, sources, architect, image find, file upload, etc.)
 - `data_owner_id()` helper — viewers automatically read admin's sheet/cache/metadata/compatibility/parts options
@@ -42,7 +43,6 @@
 - `AdminInbox` new sidebar item for admin — suggestions/ratings/corrections with status mgmt
 
 ## Backlog (next sessions)
-- Resend integration for actual verification emails
 - Password reset flow
 - Stripe + tier gating for monetization
 - Capacitor iOS wrapper
