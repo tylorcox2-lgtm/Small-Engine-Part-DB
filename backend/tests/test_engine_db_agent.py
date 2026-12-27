@@ -7,20 +7,62 @@ Coverage:
 - Auth: /api/auth/logout
 - OAuth callback invalid state handling
 - Protected endpoints all return 401 without session cookie
+
+These tests start their own copy of this server on this computer and never call a deployed site.
 """
 import os
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
 from pymongo import MongoClient
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://dyno-parts-lab.preview.emergentagent.com").rstrip("/")
-API = f"{BASE_URL}/api"
+from conftest import MONGO, SETTINGS
 
-# Direct mongo client for state verification
-MONGO_URL = "mongodb://localhost:27017"
-DB_NAME = "engine_db_agent"
+with socket.socket() as _s:  # ask the computer for a free port
+    _s.bind(("127.0.0.1", 0))
+    PORT = _s.getsockname()[1]
+API = f"http://127.0.0.1:{PORT}/api"
+DB_NAME = f"tt_test_{uuid.uuid4().hex[:8]}"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def local_server(tmp_path_factory):
+    """Run the real server with fake settings and a throwaway database."""
+    log = tmp_path_factory.mktemp("server") / "server.log"
+    with log.open("w") as out:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", str(PORT)],
+            cwd=Path(__file__).resolve().parents[1],
+            env={**os.environ, **SETTINGS, "DB_NAME": DB_NAME},
+            stdout=out, stderr=subprocess.STDOUT,
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while True:
+            assert proc.poll() is None, f"the server stopped:\n{log.read_text()}"
+            try:
+                requests.get(f"{API}/health", timeout=2)
+                break
+            except requests.RequestException:
+                assert time.monotonic() < deadline, f"the server did not start:\n{log.read_text()}"
+                time.sleep(0.2)
+        yield
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        with MongoClient(MONGO, serverSelectionTimeoutMS=2000) as cli:
+            cli.drop_database(DB_NAME)
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +74,7 @@ def client():
 
 @pytest.fixture(scope="module")
 def mongo_db():
-    cli = MongoClient(MONGO_URL, serverSelectionTimeoutMS=2000)
+    cli = MongoClient(MONGO, serverSelectionTimeoutMS=2000)
     yield cli[DB_NAME]
     cli.close()
 

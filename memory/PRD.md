@@ -3,7 +3,7 @@
 ## Status: v0.2 (Multi-user gating + feedback systems)
 
 ## Auth & Roles
-- **Admin (single user):** `tylorcox2@gmail.com` — hardcoded in `ADMIN_EMAIL` env var
+- **Admin (single user):** the Google account set in the `ADMIN_EMAIL` env var
 - **Viewer (everyone else):** read-only access to admin's connected sheet + cached data
 - **Auth methods:** Google OAuth (Sheets scope) + Email/Password (bcrypt + signed session cookie)
 - **Email verification:** link sent by Resend to `/verify`, confirmed with the sign-up password. Never returned or logged
@@ -52,7 +52,7 @@
 - "Report incorrect" button on each cell that opens correction form
 
 ## Setup Notes
-- `ADMIN_EMAIL=tylorcox2@gmail.com` in /app/backend/.env
+- `ADMIN_EMAIL=<admin Google account>` in /app/backend/.env
 - `JWT_SECRET` set (unused yet — sessions remain itsdangerous-signed)
 - Google OAuth client configured for `https://dyno-parts-lab.preview.emergentagent.com`
 - App in OAuth "Testing" mode → add Test Users in Google Cloud Console
