@@ -12,6 +12,18 @@ for testing, a home server (the Toshiba laptop) or a small rented server.
 | `@emergentbase/visual-edits` editor plugin | removed (`package.json`, `craco.config.js`) |
 | Emergent hosted the database and server | `docker-compose.yml`: MongoDB + back end + Caddy web server (+ optional Cloudflare Tunnel) |
 
+## Hosted setup (Vercel + Render + MongoDB Atlas, no server of your own)
+- **Vercel** serves the website and builds it on every push to `first-`.
+- **Render** runs the back end from `render.yaml` (New > Blueprint). It asks for the secret values once.
+- **MongoDB Atlas** (Free cluster, AWS N. Virginia) holds the data. Its connection string is `MONGO_URL`.
+- Vercel must forward `/api/...` to the Render address, so visitors only ever use the website's address.
+  Without that, browsers won't send the sign-in cookie. The website's `REACT_APP_BACKEND_URL` is its own address.
+
+Free-plan limits: Render sleeps after 15 quiet minutes (the next visit takes about a minute), the curator
+schedule doesn't run while it sleeps, and uploaded photos are lost on every sleep or redeploy.
+
+The rest of this file is for running everything on your own machine with Docker.
+
 ## The pieces
 - **mongo**: the database (data kept in a Docker volume; never reachable from outside).
 - **backend**: the FastAPI server. Runs as **one** copy on purpose (the curator scheduler is inside it).

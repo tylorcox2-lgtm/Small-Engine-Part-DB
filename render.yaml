@@ -1,0 +1,35 @@
+# Runs the TorqueTutor back end on Render's free plan (render.com > New > Blueprint).
+# Render asks for every "sync: false" value once, when the Blueprint is created. Never write the
+# real values in this file: the repository is public. Steps: SELF_HOSTING.md, "Hosted setup".
+services:
+  - type: web
+    name: torquetutor-api
+    runtime: docker
+    plan: free
+    region: virginia # keep the Atlas database in AWS N. Virginia (us-east-1) too
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8001" # the port the Dockerfile listens on
+      - key: DB_NAME
+        value: torquetutor
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MONGO_URL # Atlas connection string
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ADMIN_EMAIL # the Google account that should be admin
+        sync: false
+      - key: FRONTEND_URL # https://<website address>, no slash at the end
+        sync: false
+      - key: CORS_ORIGINS # same as FRONTEND_URL
+        sync: false
+      - key: OAUTH_REDIRECT_URI # https://<website address>/api/oauth/sheets/callback
+        sync: false
